@@ -39,6 +39,8 @@ jobs:
           test "$(ls out | wc -l)" -eq 14
           (cd out && sha256sum komari-* | tee ../binary-sha256)
           (cd out; sha256sum -c ../SHA256SUMS)
+          file out/komari-agent-darwin-arm64 | grep -E 'Mach-O.*arm64'
+          file out/komari-agent-darwin-amd64 | grep -E 'Mach-O.*x86_64'
       - run: bash package.sh out
       - name: Exercise R2 upgrades, Docker and reporting
         run: bash tests/deploy.sh
@@ -55,7 +57,6 @@ jobs:
       matrix:
         include:
           - {runner: windows-latest, target: windows-amd64}
-          - {runner: macos-15, target: darwin-arm64}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -74,6 +75,19 @@ jobs:
           if (!(Get-Content SHA256SUMS -Encoding UTF8 | Where-Object {$_ -eq "$hash  $file"})) {throw 'Bad hash'}
           & ".\out\$file" --help
           if ($LASTEXITCODE -ne 0) {throw 'Agent failed'}
+  macos_smoke:
+    if: github.ref == 'refs/heads/build/komari-r3'
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: binaries-darwin-arm64
+          path: out
       - if: runner.os == 'macOS'
         run: |
           bash -n install-agent.sh
