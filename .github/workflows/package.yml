@@ -38,7 +38,7 @@ jobs:
         run: |
           test "$(ls out | wc -l)" -eq 14
           (cd out && sha256sum komari-* | tee ../binary-sha256)
-          if grep -q '^# R3' SHA256SUMS; then (cd out; sha256sum -c ../SHA256SUMS); fi
+          (cd out; sha256sum -c ../SHA256SUMS)
       - run: bash package.sh out
       - name: Exercise R2 upgrades, Docker and reporting
         run: bash tests/deploy.sh
@@ -48,9 +48,42 @@ jobs:
           path: dist-r3/*
           retention-days: 10
           compression-level: 0
+  native:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      matrix:
+        include:
+          - {runner: windows-latest, target: windows-amd64}
+          - {runner: macos-15, target: darwin-arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: binaries-${{ matrix.target }}
+          path: out
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $null = [scriptblock]::Create((Get-Content -Raw install.ps1))
+          $file = 'komari-agent-windows-amd64.exe'
+          $hash = (Get-FileHash "out/$file").Hash.ToLower()
+          if (!(Get-Content SHA256SUMS -Encoding UTF8 | Where-Object {$_ -eq "$hash  $file"})) {throw 'Bad hash'}
+          & ".\out\$file" --help
+          if ($LASTEXITCODE -ne 0) {throw 'Agent failed'}
+      - if: runner.os == 'macOS'
+        run: |
+          bash -n install-agent.sh
+          cd out
+          grep '  komari-agent-darwin-arm64$' ../SHA256SUMS | shasum -a 256 -c -
+          chmod +x komari-agent-darwin-arm64
+          ./komari-agent-darwin-arm64 --help
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: verify
+    needs: [verify, native]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
