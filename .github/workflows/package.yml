@@ -2,7 +2,7 @@ name: Package official Komari binaries
 on:
   push:
     branches: [main]
-    paths: ['install.sh', 'package.sh', 'SHA256SUMS', '.github/workflows/package.yml']
+    paths: ['tests/**', 'install.sh', 'package.sh', 'SHA256SUMS', '.github/workflows/package.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,17 @@ jobs:
           test "$(sudo stat -c %a /opt/komari-pinned/agent.env)" = 600
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:18083/api/nodes | jq -e '.data[] | select(.name=="Local" and (.cpu_name | length)>0)' >/dev/null; then
+              node tests/templates.mjs /opt/komari-pinned/komari
+              # Reproduce an r1 installation, then exercise update and repeat safety.
+              sudo install -m 0755 cache/komari-linux-amd64 /opt/komari-pinned/r1
+              sudo mv -f /opt/komari-pinned/r1 /opt/komari-pinned/komari
+              sudo systemctl restart komari
+              sudo bash install.sh update-panel
+              sudo bash install.sh update-panel
+              curl -fsS http://127.0.0.1:18083/assets/chunk-index-BkBOnpUY.js -o "$RUNNER_TEMP/admin.mjs"
+              node --check "$RUNNER_TEMP/admin.mjs"
+              node tests/templates.mjs "$RUNNER_TEMP/admin.mjs"
+              curl -fsS http://127.0.0.1:18083/api/nodes | jq -e '.data[] | select(.name=="Local")' >/dev/null
               sudo systemctl stop komari-agent komari
               exit 0
             fi
@@ -48,5 +59,5 @@ jobs:
         run: |
           tag="komari-1.2.5-agent-1.2.13-r${GITHUB_RUN_NUMBER}"
           gh release create "$tag" --target "$GITHUB_SHA" --title 'Komari 1.2.5 + Agent 1.2.13' \
-            --notes '官方原版 Linux 可执行文件，附安装脚本和 SHA-256。解压后使用 root 运行 bash install.sh both。' \
+            --notes '后台普通节点和自动发现的 Linux 指令使用本仓库。安装时替换主控内嵌指令模板，Agent 为官方原版。已安装的主控可运行 bash install.sh update-panel。解压后使用 root 运行 bash install.sh both。' \
             dist/*.tar.gz dist/SHA256SUMS.txt install.sh

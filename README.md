@@ -1,6 +1,24 @@
 # Komari 1.2.5 + Komari Agent 1.2.13
 
-一键安装主控、自动注册本机节点，或单独部署任一端。使用原版 Linux 可执行文件，固定版本并逐个校验 SHA-256。支持 x86_64、ARM64 和 i386。无需 Docker、Go 或 Node.js。
+一键安装主控、自动注册本机节点，或单独部署任一端。从官方 Release 下载 Linux 文件，逐个校验 SHA-256。安装时仅替换主控内嵌的两处 Linux 部署命令模板，并再次校验主控。Agent 使用官方原版。支持 x86_64、ARM64 和 i386。无需 Docker、Go 或 Node.js。
+
+## 更新已安装的主控
+
+通过本仓库第一版安装的主控，在主控机器上以 root 执行一次以下命令。新安装无需此步骤。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joan-bbs/komari-install/main/install.sh -o /root/komari-install.sh && bash /root/komari-install.sh update-panel
+```
+
+脚本识别本仓库的 systemd 服务和官方 1.2.5 文件，备份旧程序后原子替换并重启主控，短暂中断面板连接。保留数据库、监听端口、登录信息和 Agent。健康检查失败会自动恢复旧程序。重复执行会检查当前版本。Docker 或其他安装路径不适用。
+
+## 后台一键部署节点
+
+强制刷新后台，进入节点管理，复制节点的 **Linux** 安装命令，或从自动发现中复制。把命令粘贴到被监控机器的 root 终端执行。默认使用本仓库 `main/install.sh` 安装 Agent 1.2.13。命令包含节点 Token 或自动发现密钥，请勿分享截图，注意清理终端历史记录。自动发现只在首次注册时使用密钥，服务配置只保存节点 Token。
+
+- 面板设置里的 Agent 连接地址仍然生效。留空时使用当前访问地址。远程节点请使用可达的 HTTPS 地址。
+- 支持网卡、挂载点、采集间隔、流量重置日和 GPU 等选项。固定关闭自动更新和 Web SSH。使用默认目录与服务名，请关闭自定义安装目录和服务名选项。仅使用可信下载源，建议关闭第三方代理。
+- Windows、macOS 和 Docker 保留上游命令，版本不随本 Linux 安装器固定。
 
 ## 一键安装
 
@@ -37,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/Joan-bbs/komari-install/main/instal
 | 只装节点，关闭每月清零 | `bash install.sh agent --endpoint https://monitor.example.com --month-rotate 0` |
 | 仅校验两个程序，不改动服务 | `bash install.sh verify` |
 
-`--port` 支持 1024 至 65535。流量重置日支持 0 至 31，短月份建议设在 1 至 28 日。请勿使用面板中指向最新版的通用安装命令。
+`--port` 支持 1024 至 65535。流量重置日支持 0 至 31，短月份建议设在 1 至 28 日。旧安装需先更新主控，再复制新的 Linux 命令。
 
 ## 离线部署
 
