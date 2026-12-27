@@ -1,63 +1,66 @@
-name: Package official Komari binaries
+name: Verify and release R3
 on:
   push:
-    branches: [main]
-    paths: ['tests/**', 'install.sh', 'package.sh', 'SHA256SUMS', '.github/workflows/package.yml']
+    branches: [main, build/komari-r3]
+    paths: ['tests/**','install*','package.sh','.github/workflows/package.yml','README.md','docs/guide.md','SHA256SUMS']
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: publish-komari-bundle
-  cancel-in-progress: false
+  actions: read
+env:
+  BUILD_RUN: '52128999944'
+  BUILD_SHA: f1e1d326ec2dc524802d3d504cc7c79c9ab172c1
+  TAG: komari-1.2.5-agent-1.2.13-r3
 jobs:
-  package:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify upstream SHA-256 values and package all three architectures
-        run: |
-          bash -n install.sh
-          bash -n package.sh
-          bash package.sh
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-      - name: Test local deployment on systemd
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo bash install.sh both --local --port 18083 --offline cache > "$RUNNER_TEMP/install.log"
-          sudo systemctl is-active --quiet komari
-          sudo systemctl is-active --quiet komari-agent
-          test "$(sudo stat -c %a /opt/komari-pinned/agent.env)" = 600
-          for i in {1..60}; do
-            if curl -fsS http://127.0.0.1:18083/api/nodes | jq -e '.data[] | select(.name=="Local" and (.cpu_name | length)>0)' >/dev/null; then
-              node tests/templates.mjs /opt/komari-pinned/komari
-              # Reproduce an r1 installation, then exercise update and repeat safety.
-              sudo install -m 0755 cache/komari-linux-amd64 /opt/komari-pinned/r1
-              sudo mv -f /opt/komari-pinned/r1 /opt/komari-pinned/komari
-              sudo systemctl restart komari
-              sudo bash install.sh update-panel
-              sudo bash install.sh update-panel
-              curl -fsS http://127.0.0.1:18083/assets/chunk-index-BkBOnpUY.js -o "$RUNNER_TEMP/admin.mjs"
-              node --check "$RUNNER_TEMP/admin.mjs"
-              node tests/templates.mjs "$RUNNER_TEMP/admin.mjs"
-              curl -fsS http://127.0.0.1:18083/api/nodes | jq -e '.data[] | select(.name=="Local")' >/dev/null
-              sudo systemctl stop komari-agent komari
-              exit 0
-            fi
-            sleep 2
-          done
-          echo 'The local agent did not report within 120 seconds.'
-          exit 1
-      - name: Publish versioned offline packages
+          fetch-depth: 0
+      - name: Verify origin of the tested source build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="komari-1.2.5-agent-1.2.13-r${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" --target "$GITHUB_SHA" --title 'Komari 1.2.5 + Agent 1.2.13' \
-            --notes '后台普通节点和自动发现的 Linux 指令使用本仓库。安装时替换主控内嵌指令模板，Agent 为官方原版。已安装的主控可运行 bash install.sh update-panel。解压后使用 root 运行 bash install.sh both。' \
-            dist/*.tar.gz dist/SHA256SUMS.txt install.sh
+          test "$(gh run view "$BUILD_RUN" --json headSha,conclusion --jq '.headSha+":"+.conclusion')" = "$BUILD_SHA:success"
+          git diff --exit-code "$BUILD_SHA" HEAD -- build docs/about.md .github/workflows/source.yml
+          for f in install.sh install-agent.sh package.sh tests/deploy.sh; do bash -n "$f"; done
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          pattern: binaries-*
+          merge-multiple: true
+          path: out
+      - name: Verify architecture files
+        run: |
+          test "$(ls out | wc -l)" -eq 14
+          (cd out && sha256sum komari-* | tee ../binary-sha256)
+          if grep -q '^# R3' SHA256SUMS; then (cd out; sha256sum -c ../SHA256SUMS); fi
+      - run: bash package.sh out
+      - name: Exercise R2 upgrades, Docker and reporting
+        run: bash tests/deploy.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-r3
+          path: dist-r3/*
+          retention-days: 10
+          compression-level: 0
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: verified-r3, path: dist-r3}
+      - name: Publish only after verifying the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist-r3; sha256sum -c SHA256SUMS)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'R3 · Komari 1.2.5 + Agent 1.2.13' --notes 'Joan-bbs 源码构建版。面板自有 IP 查询、本地国家数据库和中文字体。Linux 升级请使用 bash install.sh upgrade。包含 macOS、Windows 节点和 Docker 镜像归档。IP Geolocation by DB-IP (https://db-ip.com)，许可见 NOTICE.tar.gz。' dist-r3/*

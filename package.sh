@@ -1,33 +1,31 @@
 #!/usr/bin/env bash
-# Make reproducible offline bundles from original release assets.
 set -euo pipefail
 cd "$(dirname "$0")"
-mkdir -p dist
-cache=${1:-"$PWD/cache"}
-mkdir -p "$cache"
-cache=$(cd "$cache" && pwd -P)
-stage=$(mktemp -d)
-trap 'rm -rf -- "$stage"' EXIT
+src=${1:-out}
+[[ -d $src ]] || { echo 'Pass the directory of R3 binaries from source.yml'; exit 2; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/release"
 for arch in amd64 arm64 386; do
-  name=komari-1.2.5-agent-1.2.13-linux-$arch
-  dir="$stage/$name"
-  mkdir -p "$dir/bin"
-  for app in komari komari-agent; do
-    ver=1.2.5
-    if [[ $app == komari-agent ]]; then ver=1.2.13; fi
-    file=$app-linux-$arch
-    if [[ ! -f $cache/$file ]]; then
-      curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 300 \
-        "https://github.com/komari-monitor/$app/releases/download/$ver/$file" -o "$stage/$file"
-      mv "$stage/$file" "$cache/$file"
-    fi
-    cp "$cache/$file" "$dir/bin/$file"
+  for file in komari-linux-$arch komari-agent-linux-$arch komari-agent-docker-$arch.tar.gz komari-agent-windows-$arch.exe; do
+    cp "$src/$file" "$work/release/"
   done
-  grep -- "-linux-$arch$" SHA256SUMS > "$dir/SHA256SUMS"
-  (cd "$dir/bin" && sha256sum -c ../SHA256SUMS)
-  cp -r README.md install.sh licenses "$dir/"
-  chmod 0755 "$dir/install.sh" "$dir/bin/"*
-  bash "$dir/install.sh" verify --arch "$arch" --offline "$dir/bin"
-  tar --sort=name --mtime='@0' --mode='u=rwX,go=rX' --owner=0 --group=0 --numeric-owner -C "$stage" -cf - "$name" | gzip -n > "dist/$name.tar.gz"
+  if [[ $arch != 386 ]]; then cp "$src/komari-agent-darwin-$arch" "$work/release/"; fi
 done
-(cd dist && sha256sum komari-1.2.5-agent-1.2.13-linux-*.tar.gz > SHA256SUMS.txt)
+cp install.sh install-agent.sh install.ps1 "$work/release/"
+tar -czf "$work/release/NOTICE.tar.gz" licenses docs/about.md
+(cd "$work/release"; sha256sum komari-* install* NOTICE.tar.gz > SHA256SUMS)
+for arch in amd64 arm64 386; do
+  name=komari-1.2.5-agent-1.2.13-r3-linux-$arch
+  dir=$work/$name
+  mkdir -p "$dir/bin"
+  cp -r README.md install.sh licenses docs "$dir/"
+  cp "$work/release/"{komari,komari-agent}-linux-"$arch" "$dir/bin/"
+  grep -- "-linux-$arch$" "$work/release/SHA256SUMS" > "$dir/bin/SHA256SUMS"
+  chmod 0755 "$dir/install.sh" "$dir/bin/"*-linux-"$arch"
+  bash "$dir/install.sh" verify --arch "$arch" --offline "$dir/bin"
+  tar --sort=name --mtime='@0' --mode='u=rwX,go=rX' --owner=0 --group=0 --numeric-owner -C "$work" -cf - "$name" | gzip -n > "$work/release/$name.tar.gz"
+done
+(cd "$work/release"; sha256sum komari-1.2.5-*.tar.gz >> SHA256SUMS; sha256sum -c SHA256SUMS)
+mkdir -p dist-r3
+cp "$work/release/"* dist-r3/
