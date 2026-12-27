@@ -1,0 +1,52 @@
+name: Package official Komari binaries
+on:
+  push:
+    branches: [main]
+    paths: ['install.sh', 'package.sh', 'SHA256SUMS', '.github/workflows/package.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-komari-bundle
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify upstream SHA-256 values and package all three architectures
+        run: |
+          bash -n install.sh
+          bash -n package.sh
+          bash package.sh
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+      - name: Test local deployment on systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo bash install.sh both --local --port 18083 --offline cache > "$RUNNER_TEMP/install.log"
+          sudo systemctl is-active --quiet komari
+          sudo systemctl is-active --quiet komari-agent
+          test "$(sudo stat -c %a /opt/komari-pinned/agent.env)" = 600
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:18083/api/nodes | jq -e '.data[] | select(.name=="Local" and (.cpu_name | length)>0)' >/dev/null; then
+              sudo systemctl stop komari-agent komari
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'The local agent did not report within 120 seconds.'
+          exit 1
+      - name: Publish versioned offline packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="komari-1.2.5-agent-1.2.13-r${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" --target "$GITHUB_SHA" --title 'Komari 1.2.5 + Agent 1.2.13' \
+            --notes '官方原版 Linux 可执行文件，附安装脚本和 SHA-256。解压后使用 root 运行 bash install.sh both。' \
+            dist/*.tar.gz dist/SHA256SUMS.txt install.sh
