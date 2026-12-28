@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Komari 1.2.5 + Komari Agent 1.2.13. Joan-bbs R3. Run as a file.
+# Komari 1.2.5 + Komari Agent 1.2.13. Joan-bbs R4. Run as a file.
 set -Eeuo pipefail
 set +x
 umask 077
 export LC_ALL=C
 fail() { printf '错误：%s\n' "$*" >&2; exit 1; }
-release=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r3
+release=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r4
 port=8083
 bind=0.0.0.0
-rotate=8
+rotate=1
+rotate_set=no
+ssh_off=true
+updates_off=true
+proxy=""
 arch=$(uname -m)
 mode=menu
 endpoint=''
@@ -36,16 +40,23 @@ bash install.sh [both|server|agent|upgrade|update-agent|update-panel|verify] [�
   --port 8083           主控端口
   --local               主控仅监听 127.0.0.1
   --endpoint URL        节点连接的面板地址
-  --month-rotate 8      每月流量重置日，0 禁用，1–31 指定日期
-  --offline DIR         仅读取指定目录内的R3 发布文件
+  --month-rotate 1      每月流量重置日，0 禁用，1–31 指定日期
+  --offline DIR         仅读取指定目录内的R4 发布文件
   --arch amd64|arm64|386   仅用于 verify
+  --install-dir /opt/custom  自定义节点目录
+  --install-service-name custom-agent  自定义节点服务名
+  --install-ghproxy https://proxy.example.org/  代理下载程序文件
+  --enable-web-ssh / --enable-auto-update  显式允许远程控制 / 自动更新
   --help                查看帮助
 HELP
 }
 if (( $# )) && [[ $1 != -* ]]; then mode=$1; shift; fi
 while (( $# )); do
   case "$1" in
-    --disable-auto-update|--disable-web-ssh) shift ;; # Always enabled in this build.
+    --disable-auto-update) updates_off=true; shift ;;
+    --enable-auto-update) updates_off=false; shift ;;
+    --disable-web-ssh) ssh_off=true; shift ;;
+    --enable-web-ssh) ssh_off=false; shift ;;
     --memory-include-cache|--gpu|--get-ip-addr-from-nic|--ignore-unsafe-cert)
       [[ $mode == agent ]] || fail '该选项仅适用于 agent'
       case "$1" in
@@ -64,7 +75,8 @@ while (( $# )); do
           [[ $2 =~ ^[1-9][0-9]*(\.[0-9]+)?$ ]] || fail '采集间隔至少 1 秒'
           agent_env+=("AGENT_INTERVAL=$2") ;;
         --install-ghproxy)
-          fail 'R3 直接从 Joan-bbs 下载，请关闭代理选项' ;;
+          [[ $2 =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9._/-]*)?$ ]] || fail '需要 HTTPS 代理前缀'
+          proxy=${2%/}/ ;;
         *)
           [[ $2 =~ ^[a-zA-Z0-9.,_:/@*?+-]+$ || ( $1 == --include-mountpoint && $2 =~ ^[a-zA-Z0-9.,_:/@+\;-]+$ ) ]] || fail '无效的网卡或挂载点'
           case "$1" in
@@ -74,12 +86,21 @@ while (( $# )); do
           esac ;;
       esac
       shift 2 ;;
-    --install-dir|--install-service-name) fail '此固定版使用独立目录和服务名，请在面板关闭自定义安装目录和服务名后复制命令' ;;
+    --install-dir|--install-service-name)
+      [[ ( $mode == agent || $mode == update-agent ) && $# -ge 2 ]] || fail '请使用 agent 或 update-agent 模式'
+      if [[ $1 == --install-dir ]]; then
+        base=${2%/}
+        [[ $base =~ ^/(opt|usr/local|srv)(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)+$ ]] || fail '请使用 /opt、/srv 或 /usr/local 下的独立目录'
+      else
+        [[ $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$ && $2 != komari ]] || fail '服务名称无效'
+        node=$2
+      fi
+      shift 2 ;;
     --port|--month-rotate|--endpoint|-e|--offline|--arch)
       [[ $# -ge 2 && -n $2 ]] || fail "$1 缺少参数"
       case "$1" in
         --port) port=$2 ;;
-        --month-rotate) rotate=$2 ;;
+        --month-rotate) rotate=$2; rotate_set=yes ;;
         -e|--endpoint) endpoint=$2 ;;
         --offline) offline=$2 ;;
         --arch) [[ $mode == verify ]] || fail '--arch 仅用于 verify'; arch=$2 ;;
@@ -123,15 +144,25 @@ if [[ $mode != verify ]]; then
   command -v flock >/dev/null || fail '请先安装 util-linux（flock）'
   exec 9>/run/komari-pinned.lock
   flock -n 9 || fail '另一个安装进程正在运行'
+  if [[ $node != komari-agent && $base == /opt/komari-pinned ]]; then base=/opt/komari-pinned/$node; fi
+  parent=$base
+  while [[ $parent != / ]]; do
+    [[ ! -L $parent ]] || fail '拒绝符号链接目录'
+    if [[ -e $parent ]]; then
+      [[ -d $parent && $(stat -c %u "$parent") == 0 ]] && (( (8#$(stat -c %a "$parent") & 0022) == 0 )) || fail "目录权限不安全 $parent"
+    fi
+    parent=$(dirname "$parent")
+  done
+  if [[ $mode == agent && $base != /opt/komari-pinned && -e $base ]]; then fail '自定义安装目录必须是新目录'; fi
   targets=()
   for svc in "$panel" "$node"; do
     case "$mode:$svc" in
-      server:komari-agent|agent:komari|update-panel:komari-agent|update-agent:komari) continue ;;
+      server:"$node"|agent:komari|update-panel:"$node"|update-agent:komari) continue ;;
     esac
     if [[ $mode == upgrade || $mode == update-* ]]; then
       if [[ $mode == upgrade && ! -e $base/$svc && ! -e $units/$svc.service ]]; then continue; fi
       [[ -f $base/$svc && ! -L $base/$svc && -f $units/$svc.service ]] &&
-        grep -Fq "ExecStart=$base/$svc " "$units/$svc.service" || fail "仅支持本仓库安装的 $svc"
+        { grep -Fq "ExecStart=$base/$svc " "$units/$svc.service" || grep -Fxq "# Managed agent: $base/$svc" "$units/$svc.service"; } || fail "仅支持本仓库安装的 $svc"
       systemctl is-active --quiet "$svc.service" || fail "请先启动原服务 $svc"
       targets+=("$svc")
     elif [[ -e $units/$svc.service || -L $units/$svc.service || -e $base/$svc || -L $base/$svc || -e /var/lib/$svc-pinned || -L /var/lib/$svc-pinned || -e /var/lib/private/$svc-pinned ]] || systemctl cat "$svc.service" >/dev/null 2>&1; then
@@ -166,6 +197,12 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT TERM
 previous_hash() {
   case "$1" in
+    r3-komari-agent-linux-386) echo cc09388a74152a372d9e0d818f5145deddbbf1b3dcc3b4acb9c11cb34cd7a943 ;;
+    r3-komari-agent-linux-amd64) echo 25219f85c3169b67985856c21aa44ff7e20fc460d88f2ee5118062da7d69488b ;;
+    r3-komari-agent-linux-arm64) echo 0b773e2e4be9106a3a4387e1c283e35f3aee4112de9b6c5acd79191b8878a55b ;;
+    r3-komari-linux-386) echo 3bbc8c337d317823e4fd40bdb6134a15755df1bd627948a2ad53c23a962fab84 ;;
+    r3-komari-linux-amd64) echo a66e2aba8fbbd03f67909a04c75f31c79af8de180b6de81646c3b63402744fcc ;;
+    r3-komari-linux-arm64) echo 607ffc062accadc064e1f6d60d3e2dfa0c871996424b7e318f30f42ac1ebb275 ;;
     r2-arm64) echo 93b36dd08b67acd2676a1807b13fe2582ae592da750025649a2a6e233f921c55 ;;
     r2-amd64) echo b17082178cb1871192dbddee64a41fced8864004235a91706288398c907ac65e ;;
     r2-386) echo 8486e485151bb6046b98af50fd16a2900f341ec0298a7cf307a8498337939464 ;;
@@ -180,20 +217,23 @@ previous_hash() {
 }
 
 download() {
-  local name=$1
+  local name=$1 prefix=$proxy
+  if [[ $name == SHA256SUMS ]]; then prefix=""; fi
   if [[ -n $offline ]]; then
     cp -- "$offline/$name" "$work/$name"
   else
-    curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 300 "$release/$name" -o "$work/$name"
+    curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 300 "${prefix}$release/$name" -o "$work/$name"
   fi
 }
 download SHA256SUMS
 fetch() {
   local file=$1-linux-$arch expected
+  if [[ $1 == "$node" ]]; then file=komari-agent-linux-$arch; fi
   expected=$(awk -v f="$file" '$2==f {print $1}' "$work/SHA256SUMS")
   [[ $expected =~ ^[a-f0-9]{64}$ ]] || fail "校验清单中缺少 $file"
   download "$file"
   (cd "$work" && printf '%s  %s\n' "$expected" "$file" | sha256sum -c -) || fail "$file 校验失败"
+  if [[ $1 != komari-agent && $1 == "$node" ]]; then cp "$work/$file" "$work/$node-linux-$arch"; fi
 }
 check_service() {
   local svc=$1
@@ -214,9 +254,11 @@ upgrade_services() {
   # Stage and verify every file before changing any running component.
   for svc in "${targets[@]}"; do
     fetch "$svc"
-    if cmp -s "$base/$svc" "$work/$svc-linux-$arch"; then echo "$svc 已是 R3"; continue; fi
+    if cmp -s "$base/$svc" "$work/$svc-linux-$arch"; then echo "$svc 已是 R4"; continue; fi
     hash=$(sha256sum "$base/$svc" | cut -d' ' -f1)
-    if [[ $hash != "$(previous_hash "$svc-linux-$arch")" ]]; then
+    canonical=komari-agent
+    if [[ $svc == "$panel" ]]; then canonical=komari; fi
+    if [[ $hash != "$(previous_hash "$canonical-linux-$arch")" && $hash != "$(previous_hash "r3-$canonical-linux-$arch")" ]]; then
       [[ $svc == "$panel" && $hash == "$(previous_hash "r2-$arch")" ]] || fail "$svc 版本未知，停止覆盖"
     fi
     if [[ $svc == "$panel" ]]; then
@@ -234,7 +276,7 @@ upgrade_services() {
   printf '旧程序备份 %s\n' "$backupdir"
   for svc in "${changed[@]}"; do
     if mv -fT "$backupdir/$svc.next" "$base/$svc" && systemctl restart "$svc.service" && check_service "$svc"; then
-      echo "$svc 已更新到 R3"
+      echo "$svc 已更新到 R4"
     else
       echo '健康检查失败，恢复原程序' >&2
       for next in "${changed[@]}"; do
@@ -247,9 +289,28 @@ upgrade_services() {
     fi
   done
 }
-if [[ $mode == upgrade || $mode == update-* ]]; then upgrade_services; exit 0; fi
+if [[ $mode == upgrade || $mode == update-* ]]; then
+  upgrade_services
+  for svc in "${targets[@]}"; do
+    if [[ $svc == "$node" && $rotate_set == yes ]]; then
+      envfile=$base/agent.env
+      [[ -f $envfile && ! -L $envfile ]] || fail '缺少节点配置'
+      cp "$envfile" "$work/previous.env"
+      sed '/^AGENT_MONTH_ROTATE=/d' "$envfile" > "$work/new.env"
+      echo "AGENT_MONTH_ROTATE=$rotate" >> "$work/new.env"
+      install -m600 "$work/new.env" "$envfile"
+      if ! systemctl restart "$svc" || ! check_service "$svc"; then
+        install -m600 "$work/previous.env" "$envfile"
+        systemctl restart "$svc"
+        fail '无法应用流量重置日，已恢复配置'
+      fi
+      echo "已更新流量重置日 $rotate"
+    fi
+  done
+  exit 0
+fi
 if [[ $mode != agent ]]; then fetch komari; fi
-if [[ $mode != server ]]; then fetch komari-agent; fi
+if [[ $mode != server ]]; then fetch "$node"; fi
 if [[ $mode == verify ]]; then exit 0; fi
 if [[ -n $discovery ]]; then
   # Exchange the key once. The unmodified agent needs only the returned node token.
@@ -261,13 +322,19 @@ if [[ -n $discovery ]]; then
   [[ $token =~ ^[a-zA-Z0-9._~-]+$ ]] || fail '自动发现未返回节点 Token'
 fi
 
-install -d -m 0755 "$base"
+(umask 022; mkdir -p -m 0755 "$base")
 make_service() {
   local svc=$1 args=$2 envfile=$3
   install -m 0755 "$work/$svc-linux-$arch" "$base/$svc"
+  local binary=$base/$svc before=''
+  if [[ $svc == "$node" && $updates_off == false ]]; then
+    binary=/var/lib/$svc-pinned/agent-run
+    before="# Managed agent: $base/$svc
+ExecStartPre=/bin/sh -c 'test -x $binary || install -m 700 $base/$svc $binary'"
+  fi
   cat > "$work/$svc.service" <<UNIT
 [Unit]
-Description=$svc (Joan-bbs R3)
+Description=$svc (Joan-bbs R4)
 After=network-online.target
 Wants=network-online.target
 
@@ -279,7 +346,8 @@ StateDirectoryMode=0700
 WorkingDirectory=/var/lib/$svc-pinned
 Environment=TZ=Asia/Shanghai GIN_MODE=release
 EnvironmentFile=$envfile
-ExecStart=$base/$svc $args
+$before
+ExecStart=$binary $args
 UMask=0077
 NoNewPrivileges=yes
 Restart=on-failure
@@ -327,7 +395,7 @@ if [[ $mode != server ]]; then
   if (( ${#agent_env[@]} )); then printf '%s\n' "${agent_env[@]}" >> "$work/agent.env"; fi
   install -m 0600 "$work/agent.env" "$base/agent.env"
   unset token
-  make_service "$node" "--disable-auto-update --disable-web-ssh --month-rotate $rotate" "$base/agent.env"
+  make_service "$node" "--disable-auto-update=$updates_off --disable-web-ssh=$ssh_off --month-rotate $rotate" "$base/agent.env"
   sleep 2
   systemctl is-active --quiet "$node" || fail "请检查 journalctl -u $node"
   echo "Agent 1.2.13 服务已启动，流量重置日 $rotate。请在面板确认节点在线。"

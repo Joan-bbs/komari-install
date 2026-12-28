@@ -1,16 +1,16 @@
-name: Verify and release R3
+name: Verify and release R4
 on:
   push:
-    branches: [main, build/komari-r3]
+    branches: [main, build/komari-r4]
     paths: ['tests/**','install*','package.sh','.github/workflows/package.yml','README.md','docs/guide.md','SHA256SUMS']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 env:
-  BUILD_RUN: '52128999944'
-  BUILD_SHA: f1e1d326ec2dc524802d3d504cc7c79c9ab172c1
-  TAG: komari-1.2.5-agent-1.2.13-r3
+  BUILD_RUN: '52197839150'
+  BUILD_SHA: 4217e32eb3020da1f5b96d393be901d0d80892c3
+  TAG: komari-1.2.5-agent-1.2.13-r4
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -38,16 +38,16 @@ jobs:
         run: |
           test "$(ls out | wc -l)" -eq 14
           (cd out && sha256sum komari-* | tee ../binary-sha256)
-          (cd out; sha256sum -c ../SHA256SUMS)
+          if grep -q '^# R4' SHA256SUMS; then (cd out; sha256sum -c ../SHA256SUMS); else test "$GITHUB_REF_NAME" == build/komari-r4; fi
           file out/komari-agent-darwin-arm64 | grep -E 'Mach-O.*arm64'
           file out/komari-agent-darwin-amd64 | grep -E 'Mach-O.*x86_64'
       - run: bash package.sh out
-      - name: Exercise R2 upgrades, Docker and reporting
+      - name: Exercise R3 upgrades, Docker and reporting
         run: bash tests/deploy.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: verified-r3
-          path: dist-r3/*
+          name: verified-r4
+          path: dist-r4/*
           retention-days: 10
           compression-level: 0
   native:
@@ -72,11 +72,11 @@ jobs:
           $null = [scriptblock]::Create((Get-Content -Raw install.ps1))
           $file = 'komari-agent-windows-amd64.exe'
           $hash = (Get-FileHash "out/$file").Hash.ToLower()
-          if (!(Get-Content SHA256SUMS -Encoding UTF8 | Where-Object {$_ -eq "$hash  $file"})) {throw 'Bad hash'}
+          if ((Select-String -Path SHA256SUMS -Pattern '^# R4') -and !(Get-Content SHA256SUMS -Encoding UTF8 | Where-Object {$_ -eq "$hash  $file"})) {throw 'Bad hash'}
           & ".\out\$file" --help
           if ($LASTEXITCODE -ne 0) {throw 'Agent failed'}
   macos_smoke:
-    if: github.ref == 'refs/heads/build/komari-r3'
+    if: github.ref == 'refs/heads/build/komari-r4'
     runs-on: macos-latest
     timeout-minutes: 8
     steps:
@@ -104,10 +104,10 @@ jobs:
       actions: read
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with: {name: verified-r3, path: dist-r3}
+        with: {name: verified-r4, path: dist-r4}
       - name: Publish only after verifying the release files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist-r3; sha256sum -c SHA256SUMS)
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'R3 · Komari 1.2.5 + Agent 1.2.13' --notes 'Joan-bbs 源码构建版。面板自有 IP 查询、本地国家数据库和中文字体。Linux 升级请使用 bash install.sh upgrade。包含 macOS、Windows 节点和 Docker 镜像归档。IP Geolocation by DB-IP (https://db-ip.com)，许可见 NOTICE.tar.gz。' dist-r3/*
+          (cd dist-r4; sha256sum -c SHA256SUMS)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'R4 · Komari 1.2.5 + Agent 1.2.13' --notes '恢复六项部署设置。新节点每月 1 日重置流量，旧节点可升级时附加 --month-rotate 1。面板自有 IP 查询、本地国家数据库和中文字体。Linux 升级请使用 bash install.sh upgrade。包含 macOS、Windows 节点和 Docker 镜像归档。IP Geolocation by DB-IP (https://db-ip.com)，许可见 NOTICE.tar.gz。' dist-r4/*

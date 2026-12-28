@@ -1,19 +1,33 @@
 # 部署及维护
 
-[安装入口](../README.md) · [R3 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r3) · [开源项目与数据](about.md)
+[安装入口](../README.md) · [R4 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r4) · [开源项目与数据](about.md)
 
 ## 已有服务器
 
-主控先升级，再逐台更新节点。仅本仓库 R1 / R2 的 Linux systemd 服务可以使用 `upgrade`。其他部署请先在独立环境备份和验证迁移。不要用首次安装覆盖已有数据库。
+主控先升级，再逐台更新节点。仅本仓库 R1 / R2 / R3 的 Linux systemd 服务可以使用 `upgrade`。其他部署请先在独立环境备份和验证迁移。不要用首次安装覆盖已有数据库。
 
 - 主控程序和节点程序位于 `/opt/komari-pinned/`。服务名分别为 `komari` 和 `komari-agent`。
 - 主控状态在 `/var/lib/komari-pinned/`，节点状态在 `/var/lib/komari-agent-pinned/`。systemd 可能将这些路径链接至 private 目录。先用主控的备份功能导出一份备份。做文件级备份时，请先停服，复制真实目录、配置和服务文件，再恢复服务。
 - 升级会核对旧程序和新文件校验值，保留旧程序的副本。服务启动或面板健康检查失败时会尝试恢复旧程序。程序备份不含数据库。升级后用 `systemctl status komari komari-agent` 查看本机已装的服务，再到后台确认节点在线。单独排查时用 `journalctl -u komari-agent -n 50`，分享日志前隐藏凭据。
-- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R3，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r3`。
+- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R4，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r4`。
 
 <a id="discovery"></a>
 
 ## 新节点和自动发现
+
+R4 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
+
+| 设置 | 默认值及说明 |
+| --- | --- |
+| 网络统计月重置日 | 已勾选，默认每月 1 日零点，以节点进程的时区为准。Linux systemd 安装使用 Asia/Shanghai，Docker 镜像默认 UTC。取消勾选传 0。升级时可指定 `--month-rotate 1`，写入 agent.env 的 AGENT_MONTH_ROTATE 优先于旧服务参数。 |
+| 禁用远程控制 | 默认勾选。取消会允许面板使用 Agent 身份执行远程命令和 Web SSH。仅在信任面板时使用，注意 Windows 任务和 macOS 守护进程的高权限。 |
+| 禁用自动更新 | 默认勾选。取消后启动时及每 6 小时直连 GitHub 检查本仓库最新正式版，仅接受相同版本组合、更高 R 编号且有匹配 SHA-256 的节点文件。Linux 在服务私有目录运行可更新副本，Docker 重建容器后恢复镜像版本。 |
+| 忽略不安全证书 | 默认不勾选。仅影响面板连接，可能导致凭据泄露，优先使用可信证书。 |
+| GitHub 代理 | 使用完整 HTTPS 前缀，仅代理程序或镜像文件。脚本、校验清单和自动更新直接连接 GitHub。 |
+| 安装目录 | 使用新目录，Linux 选 /opt、/srv 或 /usr/local 下的独立路径。macOS 选 /Library 下的一级子目录，Windows 使用 Program Files 下的子目录名，Docker 选已有父目录下的新状态目录。 |
+| 服务名称 | 使用未占用的名称，建议英文、数字、下划线和短横线。Windows 对应任务名称，Docker 对应容器名称。 |
+
+Linux 节点示例为 `bash install.sh agent --install-dir /opt/my-node --install-service-name my-node`。维护时使用 `bash install.sh update-agent --install-dir /opt/my-node --install-service-name my-node --month-rotate 1`。下文示例使用默认名称和路径，自定义部署请相应替换。
 
 在后台为新节点生成部署命令，确认地址为该节点可访问的面板根地址。单个节点使用专属 Token。批量部署可启用自动发现并设置强随机密钥，部署结束后关闭或轮换密钥。复制的命令包含凭据，避免分享截图、终端历史或日志。Linux 可用 `bash install.sh agent` 交互输入 Token。
 
