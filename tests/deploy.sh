@@ -3,6 +3,10 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 umask 077
+# On hosted runners /opt may be group-writable. Use normal root-owned system permissions for this isolated test.
+sudo chown root:root /opt
+sudo chmod 755 /opt
+trap 'echo "Test failed at line $LINENO"' ERR
 stage=$(mktemp -d)
 addr=http://127.0.0.1:18083
 trap 'sudo systemctl stop komari-agent komari || true; rm -rf "$stage"' EXIT

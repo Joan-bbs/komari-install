@@ -38,7 +38,7 @@ jobs:
         run: |
           test "$(ls out | wc -l)" -eq 14
           (cd out && sha256sum komari-* | tee ../binary-sha256)
-          if grep -q '^# R4' SHA256SUMS; then (cd out; sha256sum -c ../SHA256SUMS); else test "$GITHUB_REF_NAME" == build/komari-r4; fi
+          (cd out; sha256sum -c ../SHA256SUMS)
           file out/komari-agent-darwin-arm64 | grep -E 'Mach-O.*arm64'
           file out/komari-agent-darwin-amd64 | grep -E 'Mach-O.*x86_64'
       - run: bash package.sh out
@@ -72,7 +72,7 @@ jobs:
           $null = [scriptblock]::Create((Get-Content -Raw install.ps1))
           $file = 'komari-agent-windows-amd64.exe'
           $hash = (Get-FileHash "out/$file").Hash.ToLower()
-          if ((Select-String -Path SHA256SUMS -Pattern '^# R4') -and !(Get-Content SHA256SUMS -Encoding UTF8 | Where-Object {$_ -eq "$hash  $file"})) {throw 'Bad hash'}
+          if (!(Get-Content SHA256SUMS -Encoding UTF8 | Where-Object {$_ -eq "$hash  $file"})) {throw 'Bad hash'}
           & ".\out\$file" --help
           if ($LASTEXITCODE -ne 0) {throw 'Agent failed'}
   macos_smoke:
