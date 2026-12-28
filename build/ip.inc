@@ -1,5 +1,6 @@
 import (
     "context"
+    "crypto/tls"
     "io"
     "log"
     "net"
@@ -15,7 +16,7 @@ func panelAddress(family string) string {
     base:=strings.TrimRight(flags.Endpoint,"/")
     if base=="" {return ""}
     d:=dnsresolver.GetNetDialer(3*time.Second)
-    tr:=&http.Transport{DisableKeepAlives:true, DialContext:func(ctx context.Context, _, addr string)(net.Conn,error){
+    tr:=&http.Transport{TLSClientConfig:&tls.Config{InsecureSkipVerify:flags.IgnoreUnsafeCert},DisableKeepAlives:true, DialContext:func(ctx context.Context, _, addr string)(net.Conn,error){
         return d.DialContext(ctx, family,addr)
     }}
     client:=&http.Client{Timeout:4*time.Second, Transport:tr,

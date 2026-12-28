@@ -1,7 +1,7 @@
-name: Build R3 from pinned sources
+name: Build R4 from pinned sources
 on:
   push:
-    branches: [build/komari-r3]
+    branches: [build/komari-r4]
     paths: ['build/**', 'docs/about.md', '.github/workflows/source.yml']
   workflow_dispatch:
 permissions:

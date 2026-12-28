@@ -1,11 +1,11 @@
 import { quotePowerShellArg, quoteShellArg, quoteShellArgs } from "@/utils/shellQuote";
 
-const release = "https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r3";
+const release = "https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r4";
 export function deployment(platform: string, input: string[]) {
   const args = [...input];
-  if (!args.includes("--month-rotate")) args.push("--month-rotate","8");
-  if (!args.includes("--disable-web-ssh")) args.push("--disable-web-ssh");
-  if (!args.includes("--disable-auto-update")) args.push("--disable-auto-update");
+  if (!args.includes("--month-rotate")) args.push("--month-rotate","1");
+  if (!args.includes("--disable-web-ssh")) args.push("--enable-web-ssh");
+  if (!args.includes("--disable-auto-update")) args.push("--enable-auto-update");
   if (platform === "windows") {
     const url=quotePowerShellArg(release+"/install.ps1");
     return `$p = [IO.Path]::Combine($env:TEMP,[guid]::NewGuid().ToString()+'.ps1'); Invoke-WebRequest -UseBasicParsing -Uri ${url} -OutFile $p -ErrorAction Stop; & $p ${args.map(quotePowerShellArg).join(" ")}`;

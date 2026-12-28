@@ -1,4 +1,4 @@
-"""Apply the R3 changes to clean, pinned source trees. Fail if an anchor changes."""
+"""Apply the R4 changes to clean, pinned source trees. Fail if an anchor changes."""
 from pathlib import Path
 import shutil, re, sys
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,20 +78,11 @@ def agent():
     ip=Path('monitoring/unit/ip.go')
     span(ip,'import (','func GetIPAddress()', (ROOT/'build/ip.inc').read_text())
     p=Path('cmd/root.go')
-    span(p,'// 自动更新','go server.DoUploadBasicInfoWorks()', '')
-    replace(p, 'if flags.ProtocolVersion == 0 {','''flags.DisableAutoUpdate = true
-        flags.DisableWebSsh = true
-        if flags.ProtocolVersion == 0 {''')
-    replace(p, '"month-rotate", 0,','"month-rotate", 8,')
-    p=Path('update/update.go')
-    span(p,'func DoUpdateWorks()', 'func CheckAndUpdate()', '')
-    p.write_text(p.read_text().split('func CheckAndUpdate()')[0].replace('komari-monitor/komari-agent','Joan-bbs/komari-install'))
-    span(p,'import (','var (','''import (
-    "strings"
-    "github.com/blang/semver"
-)
-
-''')
+    replace(p, '"month-rotate", 0,','"month-rotate", 1,')
+    replace(p, '"disable-auto-update", false,','"disable-auto-update", true,')
+    replace(p, '"disable-web-ssh", false,','"disable-web-ssh", true,')
+    for f in ('update.go','update_test.go'):
+        shutil.copyfile(ROOT/'build'/f,Path('update')/('release_test.go' if f.endswith('_test.go') else f))
     replace(Path('cmd/warn_windows.go'),'https://komari-document.pages.dev/faq/uninstall.html',docs+'#uninstall')
     replace(Path('cmd/autodiscovery.go'),'configPath, data, 0644','configPath, data, 0600')
     replace(Path('cmd/autodiscovery.go'),'// 获取程序运行目录','''if dir := os.Getenv("KOMARI_STATE_DIR"); dir != "" {
@@ -117,19 +108,12 @@ def web():
     shutil.copyfile(ROOT/'build/deploy.ts',Path('src/utils/deploy.ts'))
     for p in (admin/'index.tsx',p):
         text=p.read_text()
-        # Fixed installation paths, service names, official TLS root, no third-party proxy.
+        # Set defaults without disabling any controls.
         text=text.replace('disableWebSsh: false','disableWebSsh: true').replace('disableAutoUpdate: false','disableAutoUpdate: true')
         text=text.replace('placeholder="https://ghfast.top/"','placeholder="https://proxy.example.org/"')
-        for option in ('disableWebSsh','disableAutoUpdate','ghproxy','dir','serviceName','ignoreUnsafeCert'):
-            text=text.replace('checked={installOptions.'+option+'}', 'disabled checked={installOptions.'+option+'}')
-        for option in ('enableGhproxy','enableCustomDir','enableCustomServiceName'):
-            text=text.replace('checked={'+option+'}', 'disabled checked={'+option+'}')
-        # Suppress the adjacent label's toggle as well as the disabled checkbox.
-        def fixed_label(m):
-            return m[1]+'<label className="text-sm font-normal opacity-70">'
-        text=re.sub(r'(disabled checked=\{[^}]+\}.*?/>\s*)<label\b.*?\n\s*>',fixed_label,text,flags=re.S)
-        for option in ['ghproxy','dir','serviceName']:
-            text=text.replace('value={installOptions.'+option+'}', 'disabled value={installOptions.'+option+'}')
+        text=text.replace('monthRotate: ""','monthRotate: "1"').replace('setEnableMonthRotate] = React.useState(false)','setEnableMonthRotate] = React.useState(true)')
+        if p.name=='index.tsx':
+            text=text.replace('const finalCommand = deployment(selectedPlatform, args);','if (!enableMonthRotate) args.push("--month-rotate", "0");\n    const finalCommand = deployment(selectedPlatform, args);')
         p.write_text(text)
     p=Path('src/components/admin/AdminPanelBar.tsx')
     for line in ['  Button,\n','import Tips from "../ui/tips";\n','import { CircleFadingArrowUp } from "lucide-react";\n']:
