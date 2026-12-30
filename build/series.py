@@ -1,3 +1,4 @@
+import re
 from pathlib import Path as P
 import shutil, sys
 root=P(__file__).resolve().parent
@@ -103,3 +104,76 @@ if sys.argv[1]=='server':
  edit(p,'"os"','"os"\n "bufio"')
  edit(p,'cmd.Help()\n\t\t\treturn','reader:=bufio.NewScanner(os.Stdin);if !reader.Scan()||len(reader.Text())<12{cmd.Println("Invalid password");return}; NewPassword=reader.Text()')
  edit(p,'cmd.Println("Password changed successfully, new password:", NewPassword)','cmd.Println("Password changed successfully")')
+if sys.argv[1]=='server':
+ shutil.copy(root/'console/console.go','web/router/joan.go')
+ f='web/router/router.go'
+ edit(f,'registerPublicRoutes(r)','mountConsole(r)\n registerPublicRoutes(r)')
+ edit(f,'"/api/login", public_api.Login','"/api/login",loginGate, public_api.Login')
+ f='cmd/server.go'
+ edit(f,'"syscall"','"syscall"\n "strings"')
+ edit(f,'r := gin.New()','''r := gin.New()
+ var trusted []string
+ if raw:=os.Getenv("KOMARI_TRUSTED_PROXIES");raw!=""{for _,v:=range strings.Split(raw,","){trusted=append(trusted,strings.TrimSpace(v))}}
+ if err:=r.SetTrustedProxies(trusted);err!=nil{log.Fatal("invalid KOMARI_TRUSTED_PROXIES: ",err)}
+ r.Use(func(c *gin.Context){
+   if c.Request.URL.Path=="/api/login"||c.Request.URL.Path=="/api/clients/joan"||c.Request.URL.Path=="/api/admin/joan"{c.Request.Body=http.MaxBytesReader(c.Writer,c.Request.Body,65536)}
+   c.Next()
+ })''')
+ edit('utils/geoip/geoip.go','"unicode"','"unicode"\n "sync"')
+ f='utils/geoip/geoip.go'
+ edit(f,'var CurrentProvider','var geoMu sync.RWMutex\nvar CurrentProvider')
+ for name in ['InitGeoIp()','UpdateDatabase() error','GetGeoInfo(ip net.IP) (*GeoInfo, error)']:
+  lock='R' if name.startswith('Get') else ''
+  edit(f,'func '+name+' {','func '+name+' {\n geoMu.'+lock+'Lock();defer geoMu.'+lock+'Unlock()')
+ f='database/records/records.go'
+ block(f,'func DeleteRecordBefore(', 'func GetRecordsByClientAndTime(','''func DeleteRecordBefore(before time.Time) error {
+ return dbcore.GetDBInstance().Transaction(func(tx *gorm.DB) error {
+ for _,table:=range []string{"records_long_term","gpu_records_long_term","gpu_records","records"}{
+  if tx.Migrator().HasTable(table){if err:=tx.Exec("DELETE FROM "+table+" WHERE time < ?",before).Error;err!=nil{return err}}
+ }
+ return nil
+ })
+}
+
+''')
+if sys.argv[1]=='agent':
+ f='monitoring/unit/net.go'
+ shutil.copy(root/'console/agent.go','monitoring/unit/policy.go')
+ shutil.copy(root/'console/agent_test.go','monitoring/unit/policy_test.go')
+ edit(f,'includeNics := parseNics(flags.IncludeNics)','prefs:=Active();includeNics := parseNics(prefs.Include)')
+ edit(f,'parseNics(flags.ExcludeNics)','parseNics(prefs.Exclude)')
+ edit(f,'flags.MonthRotate','prefs.Day')
+ edit(f,'// 对于实时速度','totalUp,totalDown=account(totalUp,totalDown,int64(resetDay))\n // 对于实时速度')
+ edit(f,'// 如果没有设置月重置','account(0,0,0)\n // 如果没有设置月重置')
+ edit('monitoring/unit/disk.go','flags.IncludeMountpoints','Active().Mounts')
+ edit('cmd/root.go','go server.DoUploadBasicInfoWorks()', 'monitoring.StartPreferences()\n go server.DoUploadBasicInfoWorks()')
+ f='server/websocket.go'
+ edit(f,'"math"','"math"\n panel "github.com/komari-monitor/komari-agent/monitoring/unit"')
+ edit(f,'flags.Interval-1','panel.Active().Interval-1')
+ edit(f,'case <-dataTicker.C:', '''case <-panel.Changed:
+              interval=math.Max(1,panel.Active().Interval-1)
+              dataTicker.Reset(time.Duration(interval*float64(time.Second)))
+              continue
+        case <-dataTicker.C:''',1)
+ edit(f,'log.Println("Failed to connect to WebSocket:", err)','panel.Fault(err);log.Println("WebSocket connection failed; retrying")')
+ edit(f,'log.Println("WebSocket disconnected")','panel.Fault(nil);log.Println("WebSocket disconnected")')
+ edit('server/basicInfo.go','update.CurrentVersion,','update.CurrentVersion+"-R7",')
+if sys.argv[1]=='web':
+ p=P('src/pages/admin/index.tsx')
+ for f in ['Console.tsx','joan.css']:shutil.copy(root/'console'/f,p.parent/('JoanTools.tsx' if f=='Console.tsx' else f))
+ edit(p,'import React,','import { JoanConsole, useRemembered } from "./JoanTools";\nimport React,',1)
+ edit(p,'      {isEmpty ? (','      <JoanConsole />\n      {isEmpty ? (',1)
+ for t in ['InstallOptions','AutoDiscoveryInstallOptions']:
+  edit(p,'React.useState<'+t+'>({','useRemembered<'+t+'>("'+t+'",{')
+ s=p.read_text()
+ s=re.sub(r'(const \[(enable\w+), setEnable\w+\] =\s*)React.useState\((true|false)\)',r'\1useRemembered<boolean>("\2",\3)',s)
+ p.write_text(s)
+if sys.argv[1]=='server':
+ # Query strings can contain long-lived credentials. Keep method/status/path only.
+ edit('utils/log/gin.go','query := c.Request.URL.RawQuery','query := ""')
+if sys.argv[1]=='agent':
+ edit('server/websocket.go','case <-reportTicker.C:', '''case <-panel.Changed:
+        interval=math.Max(1,panel.Active().Interval-1)
+        reportTicker.Reset(time.Duration(interval*float64(time.Second)))
+        continue
+    case <-reportTicker.C:''',1)

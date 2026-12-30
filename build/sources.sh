@@ -29,7 +29,7 @@ case "$1" in
  server)
   checkout_source server komari e446bee90055a0bd7471debb98d0b71b1b66f855
   asset 'https://raw.githubusercontent.com/google/fonts/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf' work/server/web/api/public/NotoSansSC.ttf a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da
-  asset 'https://download.db-ip.com/free/dbip-country-lite-2026-12.mmdb.gz' work/db.gz 377db6bea7629904eace4bfc84291d1bf9008bc05c71a1b24af2ffa37b10c521
+  asset 'https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r5/dbip-country-lite.mmdb.gz' work/db.gz 377db6bea7629904eace4bfc84291d1bf9008bc05c71a1b24af2ffa37b10c521
   gzip -dc work/db.gz > work/server/utils/geoip/dbip-country.mmdb
   mkdir -p work/server/web/public/defaultTheme
   tar -C work/server/web/public/defaultTheme -xzf theme.tar.gz

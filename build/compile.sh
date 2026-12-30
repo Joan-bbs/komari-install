@@ -13,7 +13,7 @@ if [[ $os == linux ]]; then
   (
     cd work/server
     export GOARCH=$arch CGO_ENABLED=1
-    gofmt -w utils/geoip/{mmdb,geoip,geoip_test}.go web/api/public/mjpeg.go web/router/router.go
+    gofmt -w web/router/joan.go database/records/records.go utils/geoip/{mmdb,geoip,geoip_test}.go web/api/public/mjpeg.go web/router/router.go
     if [[ $arch == amd64 ]]; then go test -mod=readonly ./utils/geoip; fi
     go build -mod=readonly -buildvcs=false -trimpath -tags netgo,osusergo,sqlite_omit_load_extension -ldflags="-s -w -linkmode external -extldflags=-static -X github.com/komari-monitor/komari/utils.CurrentVersion=1.2.5 -X github.com/komari-monitor/komari/utils.VersionHash=$GITHUB_SHA" -o "$root/out/komari-linux-$arch" .
   )
@@ -23,9 +23,9 @@ bash build/sources.sh agent
 (
   cd work/agent
   export CGO_ENABLED=0 GOOS=$os GOARCH=$arch
-  gofmt -w cmd/{root,autodiscovery}.go update/update.go update/release_test.go monitoring/unit/{ip,panel_ip_test}.go dnsresolver/resolver.go
+  gofmt -w monitoring/unit/policy*.go monitoring/netstatic/*.go server/{websocket,basicInfo}.go cmd/{root,autodiscovery}.go update/update.go update/release_test.go monitoring/unit/{ip,panel_ip_test}.go dnsresolver/resolver.go
   if [[ $os-$arch == linux-amd64 ]]; then CGO_ENABLED=1 go test -race -mod=readonly ./monitoring/netstatic; fi
-  if [[ $os-$arch == linux-amd64 ]]; then go test -mod=readonly ./update -run '^TestReleaseSeries$'; go test -mod=readonly ./monitoring/unit -run '^TestPanelAddress$'; fi
+  if [[ $os-$arch == linux-amd64 ]]; then go test -mod=readonly ./update -run '^TestReleaseSeries$'; go test -mod=readonly ./monitoring/unit -run '^(TestPanelAddress|TestTrafficOverride)$'; fi
   ext=''
   if [[ $os == windows ]];then ext=.exe; fi
   go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w -X github.com/komari-monitor/komari-agent/update.CurrentVersion=1.2.13' -o "$root/out/komari-agent-$os-$arch$ext" .
@@ -45,7 +45,7 @@ ENV KOMARI_STATE_DIR=/state
 WORKDIR /state
 ENTRYPOINT ["/app/agent"]
 DOCKER
-  image=joan-bbs/komari-agent:1.2.13-r6
+  image=joan-bbs/komari-agent:1.2.13-r7
   docker build --platform="linux/$arch" -t "$image" image/
   docker save "$image" | gzip -n > "out/komari-agent-docker-$arch.tar.gz"
 fi
@@ -73,7 +73,7 @@ USER 65532:65532
 WORKDIR /app
 ENTRYPOINT ["/app/komari","server"]
 DOCKER
-  image=joan-bbs/komari:1.2.5-r6
+  image=joan-bbs/komari:1.2.5-r7
   docker build --platform="linux/$arch" -t "$image" server-image/
   docker save "$image" | gzip -n > "out/komari-server-docker-$arch.tar.gz"
 fi

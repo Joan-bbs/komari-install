@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Komari 1.2.5 + Komari Agent 1.2.13. Joan-bbs R6. Run as a file.
+# Komari 1.2.5 + Komari Agent 1.2.13. Joan-bbs R7. Run as a file.
 set -Eeuo pipefail
 set +x
 umask 077
 export LC_ALL=C
 fail() { printf '错误：%s\n' "$*" >&2; exit 1; }
-release=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r6
+release=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r7
 port=8083
 bind=0.0.0.0
 rotate=1
@@ -21,6 +21,7 @@ mode=menu
 endpoint=''
 token=''
 discovery=''
+ticket=''
 agent_env=()
 tls=()
 
@@ -241,7 +242,7 @@ docker_server(){
   cat >"$dir/compose.yaml" <<YML
 services:
   komari:
-    image: joan-bbs/komari:1.2.5-r6
+    image: joan-bbs/komari:1.2.5-r7
     pull_policy: never
     restart: unless-stopped
     ports: ["$bind:$port:25774"]
@@ -347,10 +348,11 @@ while (( $# )); do
         --ignore-unsafe-cert) agent_env+=(AGENT_IGNORE_UNSAFE_CERT=true); tls=(-k) ;;
       esac
       shift ;;
-    -t|--token|--auto-discovery|-i|--interval|--include-nics|--exclude-nics|--include-mountpoint|--install-ghproxy)
+    -t|--token|--ticket|--auto-discovery|-i|--interval|--include-nics|--exclude-nics|--include-mountpoint|--install-ghproxy)
       [[ $mode == agent && $# -ge 2 && -n $2 ]] || fail "$1 需要 agent 模式和非空参数"
       case "$1" in
         -t|--token) token=$2 ;;
+        --ticket) ticket=$2 ;;
         --auto-discovery) discovery=$2 ;;
         -i|--interval)
           [[ $2 =~ ^[1-9][0-9]*(\.[0-9]+)?$ ]] || fail '采集间隔至少 1 秒'
@@ -478,7 +480,9 @@ if [[ $mode == agent ]]; then
   endpoint=${endpoint%/}
   [[ $endpoint =~ ^https?://([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?$ ]] || fail '请输入完整面板根地址，如 https://monitor.example.com'
   if [[ $endpoint == http://* ]]; then echo '提示：HTTP 明文传输，仅建议在受信网络内使用。'; fi
-  if [[ -z $discovery ]]; then
+  if [[ -n $ticket ]];then
+    [[ -z $token && -z $discovery && $ticket =~ ^[0-9a-f]{48}$ && $endpoint == https://* && ${#tls[@]} == 0 ]] || fail '一次性部署必须使用可信 HTTPS 地址并只传 ticket'
+  elif [[ -z $discovery ]]; then
     if [[ -z $token ]]; then read -rs -p '节点 Token（隐藏输入）：' token </dev/tty; echo; fi
     [[ $token =~ ^[a-zA-Z0-9._~-]+$ ]] || fail 'Token 为空或含非法字符'
   else
@@ -556,13 +560,13 @@ make_service() {
   fi
   local binary=$base/$svc before=''
   if [[ $svc == "$node" && $updates_off == false ]]; then
-    binary=/var/lib/$svc-pinned/agent-run-r6
+    binary=/var/lib/$svc-pinned/agent-run-r7
     before="# Managed agent: $base/$svc
 ExecStartPre=/bin/sh -c 'test -x $binary || install -m 700 $base/$svc $binary'"
   fi
   cat > "$work/$svc.service" <<UNIT
 [Unit]
-Description=$svc (Joan-bbs R6)
+Description=$svc (Joan-bbs R7)
 After=network-online.target
 Wants=network-online.target
 
@@ -618,7 +622,7 @@ upgrade_services() {
   # Stage and verify every file before changing any running component.
   for svc in "${targets[@]}"; do
     fetch "$svc"
-    if cmp -s "$base/$svc" "$work/$svc-linux-$arch"; then echo "$svc 已是 R6"; continue; fi
+    if cmp -s "$base/$svc" "$work/$svc-linux-$arch"; then echo "$svc 已是 R7"; continue; fi
     hash=$(sha256sum "$base/$svc" | cut -d' ' -f1)
     canonical=komari-agent
     if [[ $svc == "$panel" ]]; then canonical=komari; fi
@@ -640,7 +644,7 @@ upgrade_services() {
   printf '旧程序备份 %s\n' "$backupdir"
   for svc in "${changed[@]}"; do
     if mv -fT "$backupdir/$svc.next" "$base/$svc" && systemctl restart "$svc.service" && check_service "$svc"; then
-      echo "$svc 已更新到 R6"
+      echo "$svc 已更新到 R7"
     else
       echo '健康检查失败，恢复原程序' >&2
       for next in "${changed[@]}"; do
@@ -692,7 +696,13 @@ fi
 if [[ $mode != agent ]]; then fetch komari; fi
 if [[ $mode != server ]]; then fetch "$node"; fi
 if [[ $mode == verify ]]; then exit 0; fi
-if [[ -n $discovery ]]; then
+if [[ -n $ticket ]];then
+  printf 'X-Install-Ticket: %s\n' "$ticket" > "$work/header"
+  unset ticket
+  curl -q -fsS --proto '=https' --max-time 15 -H "@$work/header" -X POST "$endpoint/api/clients/redeem" > "$work/register" || fail '部署码已使用、过期或面板不可达，请重新生成'
+  token=$(sed -nE 's/.*"token":"([a-zA-Z0-9._~-]+)".*/\1/p' "$work/register")
+  [[ $token =~ ^[a-zA-Z0-9._~-]+$ ]] || fail '无效的节点凭证'
+elif [[ -n $discovery ]]; then
   # Exchange the key once. The unmodified agent needs only the returned node token.
   printf 'Authorization: Bearer %s\n' "$discovery" > "$work/header"
   unset discovery

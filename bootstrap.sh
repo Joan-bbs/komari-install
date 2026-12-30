@@ -9,7 +9,7 @@ if ! command -v bash >/dev/null || ! command -v curl >/dev/null || ! command -v 
 fi
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-url=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r6
+url=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r7
 for f in install.sh SHA256SUMS;do curl -q -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$url/$f" -o "$dir/$f";done
 (cd "$dir";grep '  install.sh$' SHA256SUMS | sha256sum -c -)
 bash "$dir/install.sh" "$@"

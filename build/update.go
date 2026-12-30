@@ -21,7 +21,7 @@ import (
 var CurrentVersion = "0.0.1"
 const Repo = "Joan-bbs/komari-install"
 const series = "komari-1.2.5-agent-1.2.13-r"
-const revision = 6
+const revision = 7
 type release struct {
  Tag string `json:"tag_name"`
  Draft bool `json:"draft"`

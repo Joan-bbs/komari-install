@@ -1,0 +1,8 @@
+.joan{min-width:0;border:1px solid var(--gray-6);border-radius:12px;background:var(--color-panel-solid);font-size:14px;line-height:1.55}
+.joan summary{padding:15px;font-weight:600;cursor:pointer}.joan small{font-weight:400;color:var(--gray-11);margin-left:10px}
+.jcontent{padding:0 15px 10px}.jbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.joan button,.joan input:not([type=checkbox]),.joan textarea{border:1px solid var(--gray-7);color:inherit;background:var(--gray-2);padding:8px 12px;border-radius:7px;min-width:0;max-width:100%;font:inherit}
+.joan button{cursor:pointer}.joan button:hover,.joan button[aria-pressed=true],.joan button[type=submit]{background:var(--accent-9);color:white}.joan button:disabled{opacity:.5}
+.joan textarea{width:100%;height:9em;margin:8px 0}.jrows{max-height:38vh;overflow:auto}.jrow{display:flex;gap:12px;align-items:flex-start;overflow-wrap:anywhere;padding:12px 2px;border-bottom:1px solid var(--gray-5);color:var(--gray-11)}
+.jrow b{color:var(--gray-12)}.jrow input{width:18px;height:18px;flex-shrink:0}.jfields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));margin:10px 0}.jfields input{display:block;width:100%;margin-top:4px}
+@media(max-width:600px){.joan small{display:block;margin-left:0}.joan input:not([type=checkbox]),.joan textarea{font-size:16px}.joan button{min-height:44px}.jbar input{width:100%}[role=dialog] pre,[role=dialog] code{white-space:pre-wrap;overflow-wrap:anywhere}}

@@ -1,6 +1,6 @@
 # 部署及维护
 
-[安装入口](../README.md) · [R6 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r6) · [开源项目与数据](about.md)
+[安装入口](../README.md) · [R7 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r7) · [开源项目与数据](about.md)
 
 ## 已有服务器
 
@@ -9,13 +9,13 @@
 - 主控程序和节点程序位于 `/opt/komari-pinned/`。服务名分别为 `komari` 和 `komari-agent`。
 - 主控状态在 `/var/lib/komari-pinned/`，节点状态在 `/var/lib/komari-agent-pinned/`。systemd 可能将这些路径链接至 private 目录。先用主控的备份功能导出一份备份。做文件级备份时，请先停服，复制真实目录、配置和服务文件，再恢复服务。
 - 升级会核对旧程序和新文件校验值，保留旧程序的副本。服务启动或面板健康检查失败时会尝试恢复旧程序。程序备份不含数据库。升级后用 `systemctl status komari komari-agent` 查看本机已装的服务，再到后台确认节点在线。单独排查时用 `journalctl -u komari-agent -n 50`，分享日志前隐藏凭据。
-- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R6，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r6`。
+- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R7，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r7`。
 
 <a id="discovery"></a>
 
 ## 新节点和自动发现
 
-R6 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
+R7 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
 
 | 设置 | 默认值及说明 |
 | --- | --- |
@@ -80,3 +80,20 @@ Docker 安装的是节点。安装器下载对应架构的镜像归档，校验�
 按 [source.yml](../.github/workflows/source.yml) 在干净的构建环境中先执行 `bash build/sources.sh web`，将 theme.tar.gz 传给每个 Linux 构建任务。每组系统与架构独立执行 `bash build/compile.sh linux amd64` 等对应命令。合并各任务的 out 目录后运行 `bash package.sh out`。Release 的 SHA256SUMS 记录所有发行文件。可通过 gh attestation verify SHA256SUMS --repo Joan-bbs/komari-install 验证签名。
 
 发布流水线在同一次运行内重新构建和校验，版本由 VERSION 控制。使用 python3 build/revision.py 生成对应安装器。发布物包含修改后的 Agent、面板和网页源码。
+
+## R7 节点管理
+
+在后台节点列表上方展开“节点管理”，在该区域选择节点。这里的复选框与原列表独立。主控及节点都需要 R7 才能进行设置同步，旧节点仍可通过原有协议上报。Linux 节点应先更新主控，再升级节点。
+
+- 配置支持月重置日、间隔、网卡、排除网卡、挂载点和分组。面板覆盖项保存在数据库及 Agent 工作目录的 joan-settings.json 中。通常 20 至 40 秒同步，失联时延迟。恢复本机设置会同时移除流量修正，保留分组和本机安全选项。
+- 流量按 GiB（1,073,741,824 字节）设置。以节点收到调整时的累计值为基准，按后续实际用量递增。清零不删除历史图表。新周期开始或更换到不同统计周期后，原修正失效。先设置好重置日，再调整余额。面板心跳不代表 WebSocket 一定在线，完全断网时只能在恢复后得到节点保存的最近错误。
+- 一次性部署适用于 Linux、可信 HTTPS、默认参数。使用当前域名，需要节点能够直达面板。部署码有效 5 分钟，同节点新码替换旧码，主控重启后失效。原跨平台部署命令保留，仍可能包含长期凭证。不要转发包含凭据的截图或日志。
+- 部署偏好按浏览器保存。远程权限、证书和自动更新开关不会从缓存恢复。共享设备应清除站点数据。
+- 密码登录按来源地址在 5 分钟内限制 10 次，成功后清除计数。备份后再清理指标，最少保留 7 天。数据库检查是 SQLite quick_check，清理不会主动执行 VACUUM。
+- 主控默认不信任转发地址。使用反代时，在主控服务的 systemd drop-in 的 [Service] 段配置 Environment=KOMARI_TRUSTED_PROXIES=127.0.0.1,::1，按实际情况替换为可信反代 IP 或 CIDR。反代应覆盖客户端传来的地址头。重载服务配置并重启主控后生效。
+- 国家库从本仓库最新正式版获取，核对 GitHub 的 SHA-256 并试读成功后切换。若发布包仍为同一月份，更新不会产生更新月份的数据。使用者应保留数据署名。
+- 非默认服务用 bash install.sh maintain 选服务名升级。通过 REMOVE 保留的程序可使用 bash install.sh repair 服务名 恢复。备份路径及卸载详见 README。
+
+## 发布方式
+
+使用 build/series 分支，先执行 python3 build/revision.py 新编号，添加 docs/R编号.md 说明文件。提交信息以 Release R 开始时，工作流完成源码构建、测试、校验和 GitHub 构建证明后发布。普通提交只构建测试。原始项目版本和前端提交仍由 build/sources.sh 固定。构建依赖 npm、Go 模块和上游固定提交，完整修改后的三份源码另存于每个 Release 中，发布不依赖旧 Actions 临时文件。
