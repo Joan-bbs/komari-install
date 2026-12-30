@@ -9,7 +9,7 @@ sudo chmod 755 /opt
 trap 'echo "Test failed at line $LINENO"' ERR
 stage=$(mktemp -d)
 addr=http://127.0.0.1:18083
-trap 'sudo systemctl stop komari-agent komari || true; rm -rf "$stage"' EXIT
+trap 'sudo systemctl stop komari-agent komari || true; sudo rm -rf "$stage"' EXIT
 node tests/templates.mjs out/komari-linux-amd64
 # Use R3 as published by this repository. No production secrets are used.
 git show 7ccb5d38ace80fb40d312454379040e8ee52f7e3:install.sh > "$stage/old.sh"
@@ -65,7 +65,8 @@ docker load -i out/komari-server-docker-amd64.tar.gz
 mkdir "$stage/panel"
 sudo chown 65532:65532 "$stage/panel"
 docker run -d --name panel-test -v "$stage/panel:/app/data" -p 127.0.0.1:18084:25774 joan-bbs/komari:1.2.5-r6 >/dev/null
-curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18084/api/version | jq -e '.data.version=="1.2.5"' >/dev/null
+for i in {1..45};do if curl -fsS --max-time 3 http://127.0.0.1:18084/api/version 2>/dev/null | jq -e '.data.version=="1.2.5"' >/dev/null;then break;fi; sleep 1;done
+curl -fsS --max-time 5 http://127.0.0.1:18084/api/version |jq -e '.data.version=="1.2.5"' >/dev/null || { docker inspect -f "{{.State.Status}} {{.State.ExitCode}}" panel-test; docker logs panel-test 2>&1 |grep -iE "permission denied|^panic|read-only file system" |head; exit 1; }
 docker rm -f panel-test
 sudo rm -rf "$stage/panel"
 echo 'R3 upgrade, default day 1, explicit override and custom service OK.'
