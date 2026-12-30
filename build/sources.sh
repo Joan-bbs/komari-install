@@ -17,6 +17,7 @@ asset(){
 case "$1" in
  web)
   checkout_source web komari-web 55a8e9b610503a927e40da7a613c1c89e06693d3
+  mkdir -p out; tar --exclude=.git -C work -czf out/web-source.tar.gz web
   (cd work/web && npm ci --no-audit --no-fund && npm run build)
   mkdir -p work/theme
   cp -r work/web/{dist,preview.png,komari-theme.json} work/theme/

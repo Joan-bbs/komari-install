@@ -1,6 +1,6 @@
 import { quotePowerShellArg, quoteShellArg, quoteShellArgs } from "@/utils/shellQuote";
 
-const release = "https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r4";
+const release = "https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r5";
 export function deployment(platform: string, input: string[]) {
   const args = [...input];
   if (!args.includes("--month-rotate")) args.push("--month-rotate","1");

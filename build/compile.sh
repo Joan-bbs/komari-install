@@ -24,6 +24,7 @@ bash build/sources.sh agent
   cd work/agent
   export CGO_ENABLED=0 GOOS=$os GOARCH=$arch
   gofmt -w cmd/{root,autodiscovery}.go update/update.go update/release_test.go monitoring/unit/{ip,panel_ip_test}.go dnsresolver/resolver.go
+  if [[ $os-$arch == linux-amd64 ]]; then CGO_ENABLED=1 go test -race -mod=readonly ./monitoring/netstatic; fi
   if [[ $os-$arch == linux-amd64 ]]; then go test -mod=readonly ./update -run '^TestReleaseSeries$'; go test -mod=readonly ./monitoring/unit -run '^TestPanelAddress$'; fi
   ext=''
   if [[ $os == windows ]];then ext=.exe; fi
@@ -44,7 +45,12 @@ ENV KOMARI_STATE_DIR=/state
 WORKDIR /state
 ENTRYPOINT ["/app/agent"]
 DOCKER
-  image=joan-bbs/komari-agent:1.2.13-r4
+  image=joan-bbs/komari-agent:1.2.13-r5
   docker build --platform="linux/$arch" -t "$image" image/
   docker save "$image" | gzip -n > "out/komari-agent-docker-$arch.tar.gz"
+fi
+if [[ $os-$arch == linux-amd64 ]]; then
+  tar --exclude=.git -C work -czf out/agent-source.tar.gz agent
+  tar --exclude=.git -C work -czf out/server-source.tar.gz server
+  cp work/db.gz out/dbip-country-lite.mmdb.gz
 fi

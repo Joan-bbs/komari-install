@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 src=${1:-out}
-[[ -d $src ]] || { echo 'Pass the directory of R4 binaries from source.yml'; exit 2; }
+[[ -d $src ]] || { echo 'Pass the directory of R5 binaries from source.yml'; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/release"
@@ -12,11 +12,12 @@ for arch in amd64 arm64 386; do
   done
   if [[ $arch != 386 ]]; then cp "$src/komari-agent-darwin-$arch" "$work/release/"; fi
 done
+cp "$src/"*-source.tar.gz "$src/dbip-country-lite.mmdb.gz" "$work/release/"
 cp install.sh install-agent.sh install.ps1 "$work/release/"
 tar -czf "$work/release/NOTICE.tar.gz" licenses docs/about.md
-(cd "$work/release"; sha256sum komari-* install* NOTICE.tar.gz > SHA256SUMS)
+(cd "$work/release"; sha256sum *-source.tar.gz dbip-country-lite.mmdb.gz komari-* install* NOTICE.tar.gz > SHA256SUMS)
 for arch in amd64 arm64 386; do
-  name=komari-1.2.5-agent-1.2.13-r4-linux-$arch
+  name=komari-1.2.5-agent-1.2.13-r5-linux-$arch
   dir=$work/$name
   mkdir -p "$dir/bin"
   cp -r README.md install.sh licenses docs "$dir/"
@@ -27,5 +28,5 @@ for arch in amd64 arm64 386; do
   tar --sort=name --mtime='@0' --mode='u=rwX,go=rX' --owner=0 --group=0 --numeric-owner -C "$work" -cf - "$name" | gzip -n > "$work/release/$name.tar.gz"
 done
 (cd "$work/release"; sha256sum komari-1.2.5-*.tar.gz >> SHA256SUMS; sha256sum -c SHA256SUMS)
-mkdir -p dist-r4
-cp "$work/release/"* dist-r4/
+mkdir -p dist-r5
+cp "$work/release/"* dist-r5/

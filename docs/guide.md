@@ -1,6 +1,6 @@
 # 部署及维护
 
-[安装入口](../README.md) · [R4 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r4) · [开源项目与数据](about.md)
+[安装入口](../README.md) · [R5 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r5) · [开源项目与数据](about.md)
 
 ## 已有服务器
 
@@ -9,17 +9,17 @@
 - 主控程序和节点程序位于 `/opt/komari-pinned/`。服务名分别为 `komari` 和 `komari-agent`。
 - 主控状态在 `/var/lib/komari-pinned/`，节点状态在 `/var/lib/komari-agent-pinned/`。systemd 可能将这些路径链接至 private 目录。先用主控的备份功能导出一份备份。做文件级备份时，请先停服，复制真实目录、配置和服务文件，再恢复服务。
 - 升级会核对旧程序和新文件校验值，保留旧程序的副本。服务启动或面板健康检查失败时会尝试恢复旧程序。程序备份不含数据库。升级后用 `systemctl status komari komari-agent` 查看本机已装的服务，再到后台确认节点在线。单独排查时用 `journalctl -u komari-agent -n 50`，分享日志前隐藏凭据。
-- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R4，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r4`。
+- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R5，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r5`。
 
 <a id="discovery"></a>
 
 ## 新节点和自动发现
 
-R4 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
+R5 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
 
 | 设置 | 默认值及说明 |
 | --- | --- |
-| 网络统计月重置日 | 已勾选，默认每月 1 日零点，以节点进程的时区为准。Linux systemd 安装使用 Asia/Shanghai，Docker 镜像默认 UTC。取消勾选传 0。升级时可指定 `--month-rotate 1`，写入 agent.env 的 AGENT_MONTH_ROTATE 优先于旧服务参数。 |
+| 网络统计月重置日 | 已勾选，默认每月 1 日零点，以节点进程的时区为准。新节点统一使用 Asia/Shanghai，可通过 KOMARI_TZ 覆盖，Linux 安装支持 --timezone。取消勾选传 0。升级时可指定 `--month-rotate 1`，写入 agent.env 的 AGENT_MONTH_ROTATE 优先于旧服务参数。 |
 | 禁用远程控制 | 默认勾选。取消会允许面板使用 Agent 身份执行远程命令和 Web SSH。仅在信任面板时使用，注意 Windows 任务和 macOS 守护进程的高权限。 |
 | 禁用自动更新 | 默认勾选。取消后启动时及每 6 小时直连 GitHub 检查本仓库最新正式版，仅接受相同版本组合、更高 R 编号且有匹配 SHA-256 的节点文件。Linux 在服务私有目录运行可更新副本，Docker 重建容器后恢复镜像版本。 |
 | 忽略不安全证书 | 默认不勾选。仅影响面板连接，可能导致凭据泄露，优先使用可信证书。 |
@@ -77,6 +77,6 @@ Docker 安装的是节点。安装器下载对应架构的镜像归档，校验�
 
 [构建脚本](../build/sources.sh) 固定了上游源码提交。主控为 e446bee9，前端为 55a8e9b6，节点为 05cc23b9。[修改脚本](../build/prepare.py) 在构建时应用本仓库改动。上游依赖、DB-IP 和字体在构建阶段获取，发行包保留[许可文件](../licenses/)。
 
-按 [source.yml](../.github/workflows/source.yml) 在干净的构建环境中先执行 `bash build/sources.sh web`，将 theme.tar.gz 传给每个 Linux 构建任务。每组系统与架构独立执行 `bash build/compile.sh linux amd64` 等对应命令。合并各任务的 out 目录后运行 `bash package.sh out`。仓库根目录 SHA256SUMS 记录本次构建的 14 个文件，Release 中同名清单还包括安装器和离线包。
+按 [source.yml](../.github/workflows/source.yml) 在干净的构建环境中先执行 `bash build/sources.sh web`，将 theme.tar.gz 传给每个 Linux 构建任务。每组系统与架构独立执行 `bash build/compile.sh linux amd64` 等对应命令。合并各任务的 out 目录后运行 `bash package.sh out`。Release 的 SHA256SUMS 记录所有发行文件。可通过 gh attestation verify SHA256SUMS --repo Joan-bbs/komari-install 验证签名。
 
-[发布流程](../.github/workflows/package.yml) 对照构建记录和校验值，在临时环境测试升级、上报和自动发现。发布新版本时应使用新标签，更新安装器、部署模板和工作流中的版本及构建记录，并重新核验构建产物。构建任务的临时文件会过期，已发布的安装器直接使用 Release。
+发布流水线在同一次运行内重新构建和校验，版本由 VERSION 控制。使用 python3 build/revision.py 生成对应安装器。发布物包含修改后的 Agent、面板和网页源码。

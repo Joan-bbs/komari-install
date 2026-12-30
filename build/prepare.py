@@ -141,3 +141,6 @@ def web():
 
 if __name__=='__main__':
     {'agent':agent,'server':server,'web':web}[sys.argv[1]]()
+
+if __name__=='__main__':
+    import series

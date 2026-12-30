@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ephemeral GitHub-hosted runner only. Test a previous installation and the R4 service upgrade.
+# Ephemeral GitHub-hosted runner only. Test a previous installation and the R5 service upgrade.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 umask 077
@@ -13,7 +13,7 @@ trap 'sudo systemctl stop komari-agent komari || true; rm -rf "$stage"' EXIT
 node tests/templates.mjs out/komari-linux-amd64
 # Use R3 as published by this repository. No production secrets are used.
 git show 7ccb5d38ace80fb40d312454379040e8ee52f7e3:install.sh > "$stage/old.sh"
-# Install both R3 services, then exercise R4 upgrades.
+# Install both R3 services, then exercise R5 upgrades.
 sudo bash "$stage/old.sh" server --local --port 18083 > "$stage/log"
 pw=$(awk '/^初始密码/{print $2}' "$stage/log")
 test -n "$pw"
@@ -26,11 +26,11 @@ rpc() {
 login
 token=$(rpc '{"jsonrpc":"2.0","method":"admin:addClient","params":{"name":"Retained"},"id":1}' | jq -er '.result.token')
 sudo bash "$stage/old.sh" agent -e "$addr" -t "$token"
-sudo bash install.sh upgrade --offline dist-r4
+sudo bash install.sh upgrade --offline dist-r5
 sudo grep -q -- '--month-rotate 8' /etc/systemd/system/komari-agent.service
-sudo bash install.sh update-agent --offline dist-r4 --month-rotate 1
+sudo bash install.sh update-agent --offline dist-r5 --month-rotate 1
 sudo grep -qx 'AGENT_MONTH_ROTATE=1' /opt/komari-pinned/agent.env
-sudo bash install.sh update-panel --offline dist-r4
+sudo bash install.sh update-panel --offline dist-r5
 login
 curl -fsS "$addr/api/nodes" | jq -e '.data[] | select(.name=="Retained")' >/dev/null
 curl -fsS "$addr/api/version" | jq -e '.data.version=="1.2.5"' >/dev/null
@@ -47,22 +47,22 @@ curl -fsS "$addr/api/nodes" | jq -e '.data[]|select(.name=="Retained" and (.cpu_
 sudo systemctl is-active --quiet komari-agent
 sudo journalctl -u komari-agent | grep -F 'Komari Agent 1.2.13' >/dev/null
 token2=$(rpc '{"jsonrpc":"2.0","method":"admin:addClient","params":{"name":"Custom"},"id":1}' | jq -er '.result.token')
-sudo bash install.sh agent -e "$addr" -t "$token2" --offline dist-r4 --install-dir /opt/check-node --install-service-name test-node --ignore-unsafe-cert --enable-auto-update --disable-web-ssh
+sudo bash install.sh agent -e "$addr" -t "$token2" --offline dist-r5 --install-dir /opt/check-node --install-service-name test-node --ignore-unsafe-cert --enable-auto-update --disable-web-ssh
 sudo grep -q -- '--disable-auto-update=false --disable-web-ssh=true --month-rotate 1' /etc/systemd/system/test-node.service
 sudo grep -qx 'AGENT_IGNORE_UNSAFE_CERT=true' /opt/check-node/agent.env
 sudo systemctl is-active --quiet test-node
-sudo test -x /var/lib/test-node-pinned/agent-run
+sudo test -x /var/lib/test-node-pinned/agent-run-r5
 sudo systemctl stop test-node
 echo 'R3 upgrade, default day 1, explicit override and custom service OK.'
 # Negative integrity test and a Docker auto-discovery registration.
 mkdir "$stage/corrupt"
-cp dist-r4/SHA256SUMS "$stage/corrupt"
+cp dist-r5/SHA256SUMS "$stage/corrupt"
 echo broken > "$stage/corrupt/komari-linux-amd64"
 if bash install.sh verify --offline "$stage/corrupt" >/dev/null 2>&1; then exit 1; fi
 key=$(openssl rand -hex 16)
 rpc '{"jsonrpc":"2.0","method":"admin:editSettings","id":1,"params":{"auto_discovery_key":"'"$key"'"}}' >/dev/null
 docker load -i out/komari-agent-docker-amd64.tar.gz
-docker run -d --name komari-ci --network host joan-bbs/komari-agent:1.2.13-r4 -e "$addr" --auto-discovery "$key" >/dev/null
+docker run -d --name komari-ci --network host joan-bbs/komari-agent:1.2.13-r5 -e "$addr" --auto-discovery "$key" >/dev/null
 for i in {1..35}; do
   if curl -fsS "$addr/api/nodes" | jq -e '.data[]|select((.name|startswith("Auto-")) and (.cpu_name|length)>0)' >/dev/null; then
     docker rm -f komari-ci >/dev/null
