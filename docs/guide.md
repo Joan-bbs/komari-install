@@ -1,6 +1,6 @@
 # 部署及维护
 
-[安装入口](../README.md) · [R5 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r5) · [开源项目与数据](about.md)
+[安装入口](../README.md) · [R6 下载](https://github.com/Joan-bbs/komari-install/releases/tag/komari-1.2.5-agent-1.2.13-r6) · [开源项目与数据](about.md)
 
 ## 已有服务器
 
@@ -9,13 +9,13 @@
 - 主控程序和节点程序位于 `/opt/komari-pinned/`。服务名分别为 `komari` 和 `komari-agent`。
 - 主控状态在 `/var/lib/komari-pinned/`，节点状态在 `/var/lib/komari-agent-pinned/`。systemd 可能将这些路径链接至 private 目录。先用主控的备份功能导出一份备份。做文件级备份时，请先停服，复制真实目录、配置和服务文件，再恢复服务。
 - 升级会核对旧程序和新文件校验值，保留旧程序的副本。服务启动或面板健康检查失败时会尝试恢复旧程序。程序备份不含数据库。升级后用 `systemctl status komari komari-agent` 查看本机已装的服务，再到后台确认节点在线。单独排查时用 `journalctl -u komari-agent -n 50`，分享日志前隐藏凭据。
-- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R5，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r5`。
+- 版本号保持 1.2.5 和 1.2.13。刷新后台，“关于”页面应显示 Joan-bbs R6，部署命令应包含 `Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r6`。
 
 <a id="discovery"></a>
 
 ## 新节点和自动发现
 
-R5 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
+R6 恢复了部署页的六项设置。复制命令前请确认权限，部署后更改复选框不会修改已安装的节点。
 
 | 设置 | 默认值及说明 |
 | --- | --- |

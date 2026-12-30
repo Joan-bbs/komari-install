@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Komari 1.2.5 + Komari Agent 1.2.13. Joan-bbs R5. Run as a file.
+# Komari 1.2.5 + Komari Agent 1.2.13. Joan-bbs R6. Run as a file.
 set -Eeuo pipefail
 set +x
 umask 077
 export LC_ALL=C
 fail() { printf '错误：%s\n' "$*" >&2; exit 1; }
-release=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r5
+release=https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r6
 port=8083
 bind=0.0.0.0
 rotate=1
@@ -30,9 +30,277 @@ base=/opt/komari-pinned
 units=/etc/systemd/system
 panel=komari
 node=komari-agent
+# Managed Linux installations. The service file is the registry for custom names.
+dependencies(){
+  local missing=no
+  for cmd in "$@";do command -v "$cmd" >/dev/null || missing=yes;done
+  [[ $missing == yes ]] || return 0
+  (( EUID == 0 )) || fail '需要 root 安装依赖'
+  [[ -z ${offline:-} ]] || fail '离线安装前请先安装依赖'
+  if command -v apt-get >/dev/null;then apt-get update && apt-get install -y curl ca-certificates util-linux python3 tar
+  elif command -v apk >/dev/null;then apk add bash curl ca-certificates util-linux python3 tar coreutils
+  elif command -v dnf >/dev/null;then dnf install -y curl ca-certificates util-linux python3 tar
+  else fail '请安装 curl、ca-certificates、util-linux、tar 和 python3';fi
+}
+discover(){
+  local unit name entry
+  for unit in /etc/systemd/system/*.service;do
+    [[ -f $unit && ! -L $unit ]] || continue
+    name=${unit##*/};name=${name%.service}
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$ ]] || continue
+    grep -Fxq "StateDirectory=$name-pinned" "$unit" || continue
+    grep -Fxq "WorkingDirectory=/var/lib/$name-pinned" "$unit" || continue
+    entry=$(sed -n 's/^# Managed agent: //p' "$unit"|head -1)
+    if [[ -z $entry ]];then entry=$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$unit"|head -1);fi
+    [[ $entry =~ ^/(opt|srv|usr/local)/[a-zA-Z0-9_./-]+$ && $entry == */"$name" && $entry != *..* ]] || continue
+    [[ $name == komari || $(grep -Fxc "EnvironmentFile=${entry%/*}/agent.env" "$unit") == 1 ]] || continue
+    echo "$name ${entry%/*}"
+  done
+}
+state_path(){
+  local dir="/var/lib/private/$1-pinned"
+  if [[ ! -d $dir ]];then dir=/var/lib/$1-pinned;fi
+  [[ ! -L $dir && -d $dir ]] || fail '状态目录无效'
+  echo "$dir"
+}
+snapshot(){
+  local svc=$1 folder=$2 target state was=no tmp
+  state=$(state_path "$svc")
+  target=/var/backups/komari-joan/$svc
+  install -d -m 700 "$target"
+  tmp=$(mktemp -d "$target/.creating.XXXXXX")
+  if systemctl is-active --quiet "$svc";then was=yes;systemctl stop "$svc";fi
+  if ! (set -e
+    cp -a "$state" "$tmp/state" || exit 1
+    cp "$units/$svc.service" "$tmp/service" || exit 1
+    if [[ $svc != komari ]];then cp "$folder/agent.env" "$tmp/agent.env" || exit 1;fi
+    if [[ $svc == komari ]];then test -f "$tmp/state/data/komari.db" || exit 1;fi
+    touch "$tmp/complete"
+  );then
+    if [[ $was == yes ]];then systemctl start "$svc";fi
+    fail "备份失败 $tmp"
+  fi
+  if [[ $was == yes ]];then systemctl start "$svc";fi
+  local final="$target/$(date +%Y%m%d-%H%M%S)-${tmp##*.}"
+  mv -T "$tmp" "$final"
+  echo "已备份 $final"
+  local old=("$target"/20*-*)
+  while (( ${#old[@]} > 5 ));do
+    if [[ -f ${old[0]}/complete && ${old[0]} != "${protect:-}" ]];then rm -rf -- "${old[0]}";fi
+    old=("${old[@]:1}")
+  done
+}
+restore_state(){
+ local svc=$1 folder=$2 source=$3 state stage protect='' active=no
+ state=$(state_path "$svc")
+ if [[ $mode == restore ]];then
+   [[ $source =~ ^[0-9]{8}-[0-9]{6}-[A-Za-z0-9]+$ ]] || fail '请填写备份目录名'
+   source=/var/backups/komari-joan/$svc/$source
+   [[ -f $source/complete && -d $source/state ]] || fail '未找到完整备份'
+   protect=$source
+ else
+   [[ $svc == komari && -f $source/komari.db && ! -L $source/komari.db ]] || fail '仅接受原版 1.2.5 的 SQLite data 目录'
+ fi
+ echo "将替换 $svc 状态，自动备份当前数据。输入 RESTORE 继续"
+ read -r confirm; [[ $confirm == RESTORE ]] || return 0
+ snapshot "$svc" "$folder"
+ stage=$(mktemp -d "$(dirname "$state")/.restore.XXXXXX")
+ if [[ $mode == restore ]];then
+   cp -a "$source/state" "$stage/new"
+ else
+   mkdir "$stage/new"
+   cp -a "$source" "$stage/new/data"
+ fi
+ if [[ -n $(find "$stage/new" ! -type f ! -type d -print -quit) ]];then fail "备份包含链接或特殊文件，已停止";fi
+ if [[ $svc == komari ]];then
+   [[ ! -e $stage/new/data/backup.zip ]] || fail "请先处理原目录中的 backup.zip"
+   dependencies python3
+   python3 - "$stage/new/data/komari.db" <<'PY'
+import pathlib,sqlite3,sys
+path=pathlib.Path(sys.argv[1])
+if not path.is_file(): raise SystemExit("缺少数据库")
+db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)
+if db.execute("pragma quick_check").fetchone()!=("ok",) or not db.execute("select name from sqlite_master where type='table' and name='clients'").fetchone(): raise SystemExit("数据库检查失败")
+PY
+ fi
+ systemctl stop "$svc"
+ chown -R --reference="$state" "$stage/new"
+ mv "$state" "$stage/old"
+ if ! mv "$stage/new" "$state";then mv "$stage/old" "$state";systemctl start "$svc";fail '恢复失败';fi
+ if [[ $svc != komari ]];then
+   cp "$folder/agent.env" "$stage/old.env"
+   install -m600 "$source/agent.env" "$folder/agent.env"
+ fi
+ if systemctl start "$svc" && sleep 5 && systemctl is-active --quiet "$svc";then
+   echo "已恢复，服务运行中。请检查面板。"
+   rm -rf -- "$stage"
+ else
+   systemctl stop "$svc" || true
+   mv "$state" "$stage/failed"
+   mv "$stage/old" "$state"
+   if [[ -f $stage/old.env ]];then install -m600 "$stage/old.env" "$folder/agent.env";fi
+   systemctl start "$svc"
+   fail "恢复后启动失败，已回退。待检查目录 $stage"
+ fi
+}
+operate(){
+  local target=${1:-} input=${2:-} svc folder confirmation dir
+  (( EUID == 0 )) || fail '需要 root'
+  if [[ $mode == repair && -n $target && $target =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$ && -f /var/backups/komari-joan/$target/retired/unit ]];then
+    local kept=/var/backups/komari-joan/$target/retired
+    [[ ! -e $units/$target.service && ! -L $units/$target.service ]] || fail '服务已经存在'
+    read -r folder < "$kept/path"
+    [[ ! -e $folder/$target && ! -L $folder/$target ]] || fail '已有程序'
+    install -m755 "$kept/binary" "$folder/$target"
+    install -m644 "$kept/unit" "$units/$target.service"
+    sha256sum "$folder/$target"|cut -d' ' -f1 > "$folder/.$target.installed"
+    systemctl daemon-reload;systemctl enable --now "$target"
+    rm -rf "$kept"
+    echo "已恢复 $target";return
+  fi
+  mapfile -t services < <(discover)
+  (( ${#services[@]} )) || fail '未发现本脚本安装的 systemd 服务'
+  printf '%s\n' "${services[@]}"
+  if [[ -z $target ]];then read -rp '输入服务名，或 all 批量操作：' target;fi
+  if [[ $target == all && $mode != @(uninstall|backup|status|restart|maintain) ]];then fail '请指定单个服务';fi
+  local matched=no
+  for item in "${services[@]}";do
+    read -r svc folder <<<"$item"
+    [[ $target == all || $target == "$svc" ]] || continue
+    matched=yes
+    case $mode in
+     status) systemctl status --no-pager -n 0 "$svc" || true ;;
+     restart) systemctl restart "$svc" ;;
+     logs) journalctl --no-pager -u "$svc" -n 60 ;;
+     backup) snapshot "$svc" "$folder" ;;
+     restore|migrate)
+       if [[ -z $input ]];then ls "/var/backups/komari-joan/$svc" 2>/dev/null || true; read -rp '备份名或已停机的原版 data 目录绝对路径：' input;fi
+       restore_state "$svc" "$folder" "$input" ;;
+     reset-password)
+       [[ $svc == komari ]] || fail '请选择 komari 主控'
+       dir=$(state_path "$svc")
+       read -rsp '新密码（至少 12 位）：' password;echo
+       (( ${#password} >= 12 )) || fail '密码过短'
+       snapshot "$svc" "$folder"
+       systemctl stop "$svc"
+       result=$(cd "$dir" && printf '%s\n' "$password" | "$folder/$svc" chpasswd 2>&1) || result=failed
+       unset password
+       systemctl start "$svc"
+       [[ $result == *'Password changed successfully'* ]] || fail '重置失败，请先升级主控'
+       echo '管理员密码已修改，原会话已注销' ;;
+     maintain|repair|configure)
+       if [[ $mode == repair ]];then systemctl daemon-reload;systemctl enable --now "$svc";fi
+       if [[ $svc == komari ]];then bash "$0" update-panel
+       else
+         opts=(update-agent --install-dir "$folder" --install-service-name "$svc")
+         if [[ $mode == configure ]];then
+           read -rp '重置日 0-31（留空保留）：' day
+           if [[ -n $day ]];then opts+=(--month-rotate "$day");fi
+           read -rp '自动更新 y/n（留空保留）：' ans
+           case $ans in y) opts+=(--enable-auto-update);; n) opts+=(--disable-auto-update);;esac
+           read -rp '远程控制 y/n（留空保留）：' ans
+           case $ans in y) opts+=(--enable-web-ssh);; n) opts+=(--disable-web-ssh);;esac
+         fi
+         bash "$0" "${opts[@]}"
+       fi ;;
+     uninstall)
+       read -rp "输入 REMOVE 卸载 $svc 并保留状态，或 PURGE 删除其状态、程序和配置（保留独立备份）：" confirmation
+       [[ $confirmation == REMOVE || $confirmation == PURGE ]] || continue
+       dir=$(state_path "$svc")
+       local retired=/var/backups/komari-joan/$svc/retired
+       if [[ $confirmation == REMOVE ]];then
+         install -d -m700 "$retired"
+         cp "$units/$svc.service" "$retired/unit"
+         cp "$folder/$svc" "$retired/binary"
+         echo "$folder" > "$retired/path"
+       fi
+       systemctl disable --now "$svc"
+       rm -f -- "$units/$svc.service" "$folder/$svc" "$folder/.$svc.installed"
+       systemctl daemon-reload
+       if [[ $confirmation == PURGE ]];then
+         rm -rf -- "$dir"
+         if [[ -L /var/lib/$svc-pinned ]];then unlink "/var/lib/$svc-pinned";fi
+         if [[ $svc != komari ]];then rm -f "$folder/agent.env";fi
+         rm -rf "$retired"
+         rmdir "$folder" 2>/dev/null || true
+       fi ;;
+    esac
+  done
+  [[ $matched == yes ]] || fail '未找到服务'
+}
+docker_server(){
+  command -v docker >/dev/null || fail '请先安装 Docker 和 Compose'
+  docker compose version >/dev/null
+  local dir=/opt/komari-joan-docker file=komari-server-docker-$arch.tar.gz
+  [[ ! -e $dir && ! -L $dir ]] || fail "已有目录 $dir，请先备份并检查"
+  download "$file"
+  (cd "$work";awk -v file="$file" '$2==file' SHA256SUMS | sha256sum -c -)
+  docker load -i "$work/$file"
+  mkdir -m700 "$dir";mkdir -m700 "$dir/data";chown 65532:65532 "$dir/data"
+  password=$(od -An -N18 -tx1 /dev/urandom|tr -d ' \n')
+  cat >"$dir/compose.yaml" <<YML
+services:
+  komari:
+    image: joan-bbs/komari:1.2.5-r6
+    pull_policy: never
+    restart: unless-stopped
+    ports: ["$bind:$port:25774"]
+    volumes: ["./data:/app/data"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+YML
+  printf 'services:\n  komari:\n    environment:\n      ADMIN_USERNAME: admin\n      ADMIN_PASSWORD: "%s"\n' "$password" > "$dir/init.yaml"
+  cd "$dir"
+  docker compose -f compose.yaml -f init.yaml up -d
+  for n in {1..60};do
+    if curl -q -fsS --max-time 2 "http://127.0.0.1:$port/api/version" >/dev/null 2>&1;then
+      echo "用户名 admin 初始密码 $password"
+      docker compose -f compose.yaml up -d --force-recreate
+      rm -f init.yaml
+      echo "Compose 目录 $dir";return
+    fi
+    sleep 1
+  done
+  fail "服务未就绪，请检查 $dir，初始凭据保留在 init.yaml"
+}
+openrc_install(){
+  local svc=$1 args=$2 user=kj-$1 dir=/var/lib/$1-pinned
+  [[ ! -e /etc/init.d/$svc && ! -e $dir && ! -e $base/$svc ]] || fail '已有安装'
+  [[ $updates_off == true ]] || fail 'OpenRC 暂时只支持手动更新'
+  if id "$user" >/dev/null 2>&1;then fail "用户已存在 $user";fi
+  adduser -S -D -H -s /sbin/nologin "$user"
+  install -d -m700 -o "$user" "$dir"
+  install -m755 "$work/$svc-linux-$arch" "$base/$svc"
+  cat > "$work/openrc" <<RC
+#!/sbin/openrc-run
+command="$base/$svc"
+command_args="$args"
+command_user="$user"
+directory="$dir"
+command_background=true
+pidfile="/run/$svc.pid"
+output_log="/var/log/$svc.log"
+error_log="/var/log/$svc.log"
+export TZ=Asia/Shanghai KOMARI_TZ=${zone:-Asia/Shanghai}
+depend(){ need net; }
+RC
+  if [[ $svc == komari ]];then
+    echo '[ ! -r /opt/komari-pinned/initial.env ] || { set -a; . /opt/komari-pinned/initial.env; set +a; }' >> "$work/openrc"
+  else
+    # Only emit validated names and quote the values. Do not source arbitrary environment files.
+    while IFS='=' read -r key val;do
+      [[ $key =~ ^AGENT_[A-Z_]+$ && $val != *"'"* ]] || fail '无效节点参数'
+      printf "export %s='%s'\n" "$key" "$val"
+    done < "$base/agent.env" > "$base/openrc.env"
+    echo ". $base/openrc.env" >> "$work/openrc"
+  fi
+  install -m755 "$work/openrc" "/etc/init.d/$svc"
+  rc-update add "$svc" default
+  rc-service "$svc" start
+}
 usage() {
   cat <<'HELP'
-bash install.sh [both|server|agent|upgrade|update-agent|update-panel|verify] [选项]
+bash install.sh [manage|docker-server|both|server|agent|upgrade|update-agent|update-panel|verify] [选项]
   both     安装主控和本机 Agent，自动创建节点（默认菜单第 1 项）
   server   只安装主控
   agent    只安装 Agent，提示输入面板地址和节点 Token
@@ -54,6 +322,16 @@ bash install.sh [both|server|agent|upgrade|update-agent|update-panel|verify] [�
 HELP
 }
 if (( $# )) && [[ $1 != -* ]]; then mode=$1; shift; fi
+if [[ $mode == menu || $mode == manage ]];then
+  printf '%s\n' '1 主控和节点    2 仅主控    3 仅节点    4 校验' '5 升级    6 状态    7 重启    8 日志    9 修改节点设置' '10 备份   11 恢复   12 重置管理员密码   13 卸载' '14 Docker 主控    15 迁移原版 SQLite    16 修复    0 退出'
+  read -rp '请选择：' choice
+  case $choice in
+    1) mode=both;; 2) mode=server;; 3) mode=agent;; 4) mode=verify;; 5) mode=maintain;; 6) mode=status;; 7) mode=restart;; 8) mode=logs;; 9) mode=configure;; 10) mode=backup;; 11) mode=restore;; 12) mode=reset-password;; 13) mode=uninstall;; 14) mode=docker-server;; 15) mode=migrate;; 16) mode=repair;; 0) exit 0;; *) fail '无效选择';;
+  esac
+fi
+case $mode in status|restart|logs|backup|restore|migrate|reset-password|uninstall|maintain|configure|repair)
+  operate "$@";exit 0;;
+esac
 while (( $# )); do
   case "$1" in
     --disable-auto-update) updates_explicit=yes; updates_off=true; shift ;;
@@ -124,14 +402,7 @@ case "$arch" in
   *) fail "不支持的架构 $arch" ;;
 esac
 [[ $(uname -s) == Linux ]] || fail '仅支持 Linux'
-if [[ $mode == menu ]]; then
-  printf '%s\n' 'Komari 1.2.5 + Agent 1.2.13' '1. 主控和本机节点' '2. 仅主控' '3. 仅 Agent' '4. 校验安装包' '0. 退出'
-  read -r -p '请选择 [1]：' choice </dev/tty
-  case "$choice" in
-    1|'') mode=both ;; 2) mode=server ;; 3) mode=agent ;; 4) mode=verify ;; 0) exit 0 ;; *) fail '无效选择' ;;
-  esac
-fi
-case "$mode" in both|agent|server|upgrade|update-agent|update-panel|verify) ;; *) usage; exit 2 ;; esac
+case "$mode" in docker-server|both|agent|server|upgrade|update-agent|update-panel|verify) ;; *) usage; exit 2 ;; esac
 [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port >= 1024 && port <= 65535)) || fail '端口范围为 1024–65535'
 [[ $rotate =~ ^(0|[1-9]|[12][0-9]|3[01])$ ]] || fail '流量重置日范围为 0–31'
 [[ -z $endpoint || $mode == agent ]] || fail '--endpoint 仅用于 agent 模式'
@@ -144,9 +415,18 @@ if [[ -n $offline ]]; then
   [[ -d $offline ]] || fail '离线目录不存在'
   offline=$(cd -- "$offline" && pwd -P)
 fi
-if [[ $mode != verify ]]; then
+init=systemd
+if [[ $mode != verify && $mode != docker-server ]];then
+  dependencies flock curl
+  if [[ ! -d /run/systemd/system && -x /sbin/openrc-run ]];then
+    init=openrc
+    [[ $mode == both || $mode == agent || $mode == server ]] || fail 'OpenRC 支持首次安装'
+  fi
+fi
+if [[ $mode == docker-server ]];then (( EUID == 0 )) || fail '需要 root';dependencies curl;fi
+if [[ $mode != verify && $mode != docker-server ]]; then
   (( EUID == 0 )) || fail '请使用 root 运行安装命令'
-  [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null || fail '需要正在运行的 systemd'
+  [[ $init == openrc || -d /run/systemd/system ]] || fail '需要 systemd 或 OpenRC' 
   command -v flock >/dev/null || fail '请先安装 util-linux（flock）'
   exec 9>/run/komari-pinned.lock
   flock -n 9 || fail '另一个安装进程正在运行'
@@ -159,7 +439,14 @@ if [[ $mode != verify ]]; then
     fi
     parent=$(dirname "$parent")
   done
-  if [[ $mode == agent && $base != /opt/komari-pinned && -e $base ]]; then fail '自定义安装目录必须是新目录'; fi
+  if [[ $mode == agent && $base != /opt/komari-pinned && -e $base && ! -f $base/$node ]]; then fail '自定义安装目录必须是新目录'; fi
+  if [[ $init == systemd && -t 0 && ( $mode == agent || $mode == server || $mode == both ) ]] && [[ ( -e $base/$node && $mode != server ) || ( -e $base/$panel && $mode != agent ) ]];then
+    echo '检测到已安装的服务，1 升级 2 修复 3 改配置 0 取消'
+    read -r choice
+    case $choice in 1) action=maintain;; 2) action=repair;; 3) action=configure;; *) exit 0;;esac
+    exec 9>&-
+    exec bash "$0" "$action"
+  fi
   targets=()
   for svc in "$panel" "$node"; do
     case "$mode:$svc" in
@@ -238,6 +525,7 @@ download() {
   fi
 }
 download SHA256SUMS
+if [[ $mode == docker-server ]];then docker_server;exit 0;fi
 fetch() {
   local file=$1-linux-$arch expected
   if [[ $1 == "$node" ]]; then file=komari-agent-linux-$arch; fi
@@ -262,18 +550,19 @@ check_service() {
 make_service() {
   local svc=$1 args=$2 envfile=$3
   if [[ ${4:-new} == new ]]; then
+    if [[ $init == openrc ]];then openrc_install "$svc" "$args";return;fi
     install -m 0755 "$work/$svc-linux-$arch" "$base/$svc"
     sha256sum "$base/$svc" | cut -d' ' -f1 > "$base/.$svc.installed"
   fi
   local binary=$base/$svc before=''
   if [[ $svc == "$node" && $updates_off == false ]]; then
-    binary=/var/lib/$svc-pinned/agent-run-r5
+    binary=/var/lib/$svc-pinned/agent-run-r6
     before="# Managed agent: $base/$svc
 ExecStartPre=/bin/sh -c 'test -x $binary || install -m 700 $base/$svc $binary'"
   fi
   cat > "$work/$svc.service" <<UNIT
 [Unit]
-Description=$svc (Joan-bbs R5)
+Description=$svc (Joan-bbs R6)
 After=network-online.target
 Wants=network-online.target
 
@@ -329,7 +618,7 @@ upgrade_services() {
   # Stage and verify every file before changing any running component.
   for svc in "${targets[@]}"; do
     fetch "$svc"
-    if cmp -s "$base/$svc" "$work/$svc-linux-$arch"; then echo "$svc 已是 R5"; continue; fi
+    if cmp -s "$base/$svc" "$work/$svc-linux-$arch"; then echo "$svc 已是 R6"; continue; fi
     hash=$(sha256sum "$base/$svc" | cut -d' ' -f1)
     canonical=komari-agent
     if [[ $svc == "$panel" ]]; then canonical=komari; fi
@@ -351,7 +640,7 @@ upgrade_services() {
   printf '旧程序备份 %s\n' "$backupdir"
   for svc in "${changed[@]}"; do
     if mv -fT "$backupdir/$svc.next" "$base/$svc" && systemctl restart "$svc.service" && check_service "$svc"; then
-      echo "$svc 已更新到 R5"
+      echo "$svc 已更新到 R6"
     else
       echo '健康检查失败，恢复原程序' >&2
       for next in "${changed[@]}"; do
@@ -365,6 +654,7 @@ upgrade_services() {
   done
 }
 if [[ $mode == upgrade || $mode == update-* ]]; then
+  for svc in "${targets[@]}";do snapshot "$svc" "$base";done
   upgrade_services
   for svc in "${targets[@]}"; do
     if [[ $svc == "$node" ]]; then
@@ -425,7 +715,7 @@ if [[ $mode != agent ]]; then
   make_service "$panel" "server -l $bind:$port" "-$base/initial.env"
   ready=no
   for i in {1..45}; do
-    if api "$endpoint/api/version" 2>/dev/null | grep -Fq '"version":"1.2.5"' && systemctl is-active --quiet "$panel"; then ready=yes; break; fi
+    if api "$endpoint/api/version" 2>/dev/null | grep -Fq '"version":"1.2.5"' && { [[ $init == openrc ]] || systemctl is-active --quiet "$panel"; }; then ready=yes; break; fi
     sleep 1
   done
   [[ $ready == yes ]] || fail "面板未就绪，请查看 journalctl -u $panel，初始凭据保存在 $base/initial.env"
@@ -451,7 +741,6 @@ if [[ $mode != server ]]; then
   unset token
   make_service "$node" "--disable-auto-update=$updates_off --disable-web-ssh=$ssh_off --month-rotate $rotate" "$base/agent.env"
   sleep 2
-  systemctl is-active --quiet "$node" || fail "请检查 journalctl -u $node"
-  verify_link
+  if [[ $init == openrc ]];then rc-service "$node" status;else systemctl is-active --quiet "$node" || fail "请检查 journalctl -u $node";verify_link;fi
   echo "Agent 1.2.13 服务已启动，流量重置日 $rotate。请在面板确认节点在线。"
 fi

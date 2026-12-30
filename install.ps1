@@ -1,6 +1,6 @@
 # Run from an elevated PowerShell session. No service wrapper or third-party download.
 $ErrorActionPreference = 'Stop'
-$release = 'https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r5'
+$release = 'https://github.com/Joan-bbs/komari-install/releases/download/komari-1.2.5-agent-1.2.13-r6'
 $cfg = @{disable_auto_update=$true; disable_web_ssh=$true; month_rotate=1}
 $prefix = ''
 $task = 'Komari-Joan-Agent'
@@ -66,7 +66,7 @@ if ((Get-FileHash -Path $exe -Algorithm SHA256).Hash -ne ($matchesForFile[0] -sp
 $action = New-ScheduledTaskAction -Execute $exe -Argument '--config agent.json' -WorkingDirectory $dir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $options = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName $task -Action $action -Settings $options -Trigger $trigger -User 'SYSTEM' -Description 'Komari monitoring agent 1.2.13 / Joan-bbs R5' | Out-Null
+Register-ScheduledTask -TaskName $task -Action $action -Settings $options -Trigger $trigger -User 'SYSTEM' -Description 'Komari monitoring agent 1.2.13 / Joan-bbs R6' | Out-Null
 Start-ScheduledTask -TaskName $task
 Start-Sleep -Seconds 4
 if ((Get-ScheduledTask -TaskName $task).State -ne 'Running') {throw 'Agent not running. Check Task Scheduler.'}

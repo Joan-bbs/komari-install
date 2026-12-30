@@ -98,3 +98,8 @@ if sys.argv[1]=='agent':
  edit('cmd/root.go','loadFromEnv() //','''zone:=os.Getenv("KOMARI_TZ");if zone==""{zone="Asia/Shanghai"}
         location,errTZ:=time.LoadLocation(zone);if errTZ!=nil{log.Fatal(errTZ)};time.Local=location
         loadFromEnv() //''')
+if sys.argv[1]=='server':
+ p='cmd/chpasswd.go'
+ edit(p,'"os"','"os"\n "bufio"')
+ edit(p,'cmd.Help()\n\t\t\treturn','reader:=bufio.NewScanner(os.Stdin);if !reader.Scan()||len(reader.Text())<12{cmd.Println("Invalid password");return}; NewPassword=reader.Text()')
+ edit(p,'cmd.Println("Password changed successfully, new password:", NewPassword)','cmd.Println("Password changed successfully")')

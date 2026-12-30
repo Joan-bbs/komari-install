@@ -45,7 +45,7 @@ ENV KOMARI_STATE_DIR=/state
 WORKDIR /state
 ENTRYPOINT ["/app/agent"]
 DOCKER
-  image=joan-bbs/komari-agent:1.2.13-r5
+  image=joan-bbs/komari-agent:1.2.13-r6
   docker build --platform="linux/$arch" -t "$image" image/
   docker save "$image" | gzip -n > "out/komari-agent-docker-$arch.tar.gz"
 fi
@@ -53,4 +53,27 @@ if [[ $os-$arch == linux-amd64 ]]; then
   tar --exclude=.git -C work -czf out/agent-source.tar.gz agent
   tar --exclude=.git -C work -czf out/server-source.tar.gz server
   cp work/db.gz out/dbip-country-lite.mmdb.gz
+fi
+if [[ $os == linux ]];then
+  mkdir server-image
+  cp "out/komari-linux-$arch" server-image/komari
+  cp image/ca-certificates.crt licenses/Komari-* server-image/
+  cp /usr/share/zoneinfo/Asia/Shanghai server-image/Shanghai
+  mkdir server-image/tmp
+  chmod 1777 server-image/tmp
+  cat >server-image/Dockerfile <<'DOCKER'
+FROM scratch
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY Shanghai /usr/share/zoneinfo/Asia/Shanghai
+COPY tmp /tmp/
+COPY Komari-* /app/
+COPY komari /app/komari
+ENV TZ=Asia/Shanghai GIN_MODE=release
+USER 65532:65532
+WORKDIR /app
+ENTRYPOINT ["/app/komari","server"]
+DOCKER
+  image=joan-bbs/komari:1.2.5-r6
+  docker build --platform="linux/$arch" -t "$image" server-image/
+  docker save "$image" | gzip -n > "out/komari-server-docker-$arch.tar.gz"
 fi

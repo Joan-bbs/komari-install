@@ -3,7 +3,7 @@ import sys,re
 root=Path(__file__).resolve().parents[1]
 def revision(new):
  assert str(new).isdigit() and int(new)>=5
- for name in ['README.md','docs/guide.md','docs/about.md','install.sh','install-agent.sh','install.ps1','package.sh','tests/deploy.sh','tests/templates.mjs','build/deploy.ts','build/compile.sh','build/update.go','.gitignore']:
+ for name in ['bootstrap.sh','README.md','docs/guide.md','docs/about.md','install.sh','install-agent.sh','install.ps1','package.sh','tests/deploy.sh','tests/templates.mjs','build/deploy.ts','build/compile.sh','build/update.go','.gitignore']:
   p=root/name
   s=p.read_text()
   s=re.sub(r'(?<=-r)\d+\b',str(new),s)
